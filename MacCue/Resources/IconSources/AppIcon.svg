@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="184" y1="120" x2="840" y2="904" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fffbea"/>
+      <stop offset="0.52" stop-color="#f8f1d9"/>
+      <stop offset="1" stop-color="#dfd4b6"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="304" y1="286" x2="740" y2="738" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7fe8d9"/>
+      <stop offset="0.46" stop-color="#27c9bd"/>
+      <stop offset="1" stop-color="#1b90e8"/>
+    </linearGradient>
+    <linearGradient id="prompt" x1="358" y1="334" x2="700" y2="692" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a98bff"/>
+      <stop offset="0.48" stop-color="#7277ff"/>
+      <stop offset="1" stop-color="#36c7df"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="72" width="880" height="880" rx="214" fill="#000" opacity=".18"/>
+  <rect x="64" y="52" width="896" height="896" rx="218" fill="url(#tile)"/>
+  <rect x="100" y="88" width="824" height="824" rx="194" fill="none" stroke="#fff8df" stroke-width="24" opacity=".72"/>
+  <circle cx="514" cy="516" r="272" fill="url(#glow)" opacity=".2"/>
+  <rect x="278" y="318" width="468" height="388" rx="114" fill="url(#prompt)"/>
+  <path d="M376 448h128l-88 138h122" fill="none" stroke="#fffdf4" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="568" y="545" width="98" height="54" rx="27" fill="#fffdf4"/>
+  <circle cx="302" cy="315" r="72" fill="#ffe184"/>
+  <circle cx="302" cy="315" r="42" fill="none" stroke="#0faeaa" stroke-width="30"/>
+  <path d="M353 366l70 70" fill="none" stroke="#0faeaa" stroke-width="34" stroke-linecap="round"/>
+  <path d="M704 260c42 0 76 34 76 76s-34 76-76 76-76-34-76-76 34-76 76-76Zm0 42v68m34-34h-68" fill="none" stroke="#f4c84e" stroke-width="30" stroke-linecap="round"/>
+</svg>

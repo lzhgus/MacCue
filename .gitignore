@@ -1,0 +1,21 @@
+.DS_Store
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+
+# Generated Xcode project (use xcodegen)
+*.xcodeproj
+
+# Secrets / env
+.env
+.env.*
+*.p12
+
+# Local-only scripts (not shipped with the open-source repo)
+scripts/
+
+# AI agent tooling / internal docs
+.serena/
+.claude/
+docs/superpowers/

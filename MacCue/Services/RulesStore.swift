@@ -1,0 +1,136 @@
+import Foundation
+
+struct RulesStore {
+    private enum Keys {
+        static let appBehaviors = "rules.appBehaviors"
+        static let defaultAppBehavior = "rules.defaultAppBehavior"
+        static let menuBlacklistRules = "rules.menuBlacklistRules"
+        static let menuCommandAliasRules = "rules.menuCommandAliasRules"
+    }
+
+    private let defaults: UserDefaults
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var menuBlacklistRules: [MenuBlacklistRule] {
+        load([MenuBlacklistRule].self, key: Keys.menuBlacklistRules) ?? []
+    }
+
+    var menuCommandAliasRules: [MenuCommandAliasRule] {
+        load([MenuCommandAliasRule].self, key: Keys.menuCommandAliasRules) ?? []
+    }
+
+    var defaultBehavior: AppBehaviorRule {
+        load(AppBehaviorRule.self, key: Keys.defaultAppBehavior) ?? .enabled
+    }
+
+    var appBehaviorSettings: [AppBehaviorSetting] {
+        appBehaviors
+            .map { bundleID, behavior in
+                AppBehaviorSetting(bundleID: bundleID, behavior: behavior)
+            }
+            .sorted { lhs, rhs in
+                lhs.bundleID.localizedCaseInsensitiveCompare(rhs.bundleID) == .orderedAscending
+            }
+    }
+
+    func behavior(for bundleID: String) -> AppBehaviorRule {
+        appBehaviors[bundleID] ?? defaultBehavior
+    }
+
+    func setDefaultBehavior(_ behavior: AppBehaviorRule) {
+        save(behavior, key: Keys.defaultAppBehavior)
+    }
+
+    func setBehavior(_ behavior: AppBehaviorRule, for bundleID: String) {
+        var behaviors = appBehaviors
+        if behavior == defaultBehavior {
+            behaviors.removeValue(forKey: bundleID)
+        } else {
+            behaviors[bundleID] = behavior
+        }
+        save(behaviors, key: Keys.appBehaviors)
+    }
+
+    func removeBehavior(for bundleID: String) {
+        var behaviors = appBehaviors
+        behaviors.removeValue(forKey: bundleID)
+        save(behaviors, key: Keys.appBehaviors)
+    }
+
+    func setMenuBlacklistRules(_ rules: [MenuBlacklistRule]) {
+        save(rules, key: Keys.menuBlacklistRules)
+    }
+
+    func setMenuCommandAliasRules(_ rules: [MenuCommandAliasRule]) {
+        save(rules, key: Keys.menuCommandAliasRules)
+    }
+
+    func setMenuCommandAliasRule(appScope: String?, targetPath: [String], aliases: [String]) {
+        let normalizedAliases = normalizeAliases(aliases)
+        var rules = menuCommandAliasRules.filter { rule in
+            !rule.matches(menuPath: targetPath, appScope: appScope)
+        }
+
+        if !normalizedAliases.isEmpty {
+            rules.append(
+                MenuCommandAliasRule(
+                    appScope: appScope,
+                    targetPath: targetPath,
+                    aliases: normalizedAliases
+                )
+            )
+        }
+
+        setMenuCommandAliasRules(rules)
+    }
+
+    func aliases(forMenuPath menuPath: [String], appScope: String?) -> [String] {
+        menuCommandAliasRules
+            .first { rule in
+                rule.matches(menuPath: menuPath, appScope: appScope)
+            }?
+            .aliases ?? []
+    }
+
+    private var appBehaviors: [String: AppBehaviorRule] {
+        load([String: AppBehaviorRule].self, key: Keys.appBehaviors) ?? [:]
+    }
+
+    private func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
+        guard let data = defaults.data(forKey: key) else {
+            return nil
+        }
+
+        return try? decoder.decode(type, from: data)
+    }
+
+    private func save<T: Encodable>(_ value: T, key: String) {
+        guard let data = try? encoder.encode(value) else {
+            return
+        }
+
+        defaults.set(data, forKey: key)
+    }
+
+    private func normalizeAliases(_ aliases: [String]) -> [String] {
+        var seen = Set<String>()
+        return aliases.compactMap { alias in
+            let trimmedAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedAlias.isEmpty else {
+                return nil
+            }
+
+            let key = trimmedAlias.lowercased()
+            guard seen.insert(key).inserted else {
+                return nil
+            }
+
+            return trimmedAlias
+        }
+    }
+}
