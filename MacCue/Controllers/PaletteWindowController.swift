@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class PaletteWindowController: NSWindowController {
@@ -7,29 +8,27 @@ final class PaletteWindowController: NSWindowController {
     private let presentationPolicy = PalettePresentationPolicy()
     private let settingsStore: PaletteSettingsStore
     private let onExecute: (Command) -> Void
-    private let onOpenSettings: () -> Void
-    private let onToggleFavorite: (Command) -> Void
+    private let onRequest: (PaletteRequest) -> Void
     private var appDeactivationObserver: NSObjectProtocol?
     private var workspaceActivationObserver: NSObjectProtocol?
     private var keyboardEventMonitor: Any?
+    private var layoutSubscriptions: Set<AnyCancellable> = []
     private(set) var presentedTargetIdentifier: String?
     private(set) var presentedGeneration = 0
 
     init(
         settingsStore: PaletteSettingsStore = PaletteSettingsStore(),
         onExecute: @escaping (Command) -> Void,
-        onOpenSettings: @escaping () -> Void = {},
-        onToggleFavorite: @escaping (Command) -> Void = { _ in }
+        onRequest: @escaping (PaletteRequest) -> Void = { _ in }
     ) {
         self.settingsStore = settingsStore
         self.onExecute = onExecute
-        self.onOpenSettings = onOpenSettings
-        self.onToggleFavorite = onToggleFavorite
+        self.onRequest = onRequest
 
         // Non-activating: the panel takes keyboard focus while the target app stays frontmost,
         // keeping its menu bar (and therefore its AX menu state) intact.
         let panel = PalettePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 460),
+            contentRect: NSRect(x: 0, y: 0, width: MacCueTheme.Metrics.paletteWidth, height: 400),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -40,11 +39,8 @@ final class PaletteWindowController: NSWindowController {
         let rootView = PaletteView(
             viewModel: viewModel,
             settingsStore: settingsStore,
-            onExecute: { [weak self] command in
-                self?.execute(command)
-            },
-            onDismiss: { [weak self] in
-                self?.close()
+            onEffect: { [weak self] effect in
+                self?.apply(effect)
             }
         )
 
@@ -57,8 +53,15 @@ final class PaletteWindowController: NSWindowController {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel.backgroundColor = .clear
+        panel.isOpaque = false
         panel.delegate = self
-        panel.contentView = PaletteHostingView(rootView: rootView)
+        let hostingView = PaletteHostingView(rootView: rootView)
+        // The window owns its frame (top-anchored); SwiftUI must not resize it from the bottom.
+        hostingView.sizingOptions = []
+        panel.contentView = hostingView
+        panel.appearance = MacCueTheme.nsAppearance(for: settingsStore.appearanceMode)
+
+        observeLayoutChanges()
 
         appDeactivationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -107,11 +110,13 @@ final class PaletteWindowController: NSWindowController {
         generation: Int = 0,
         isLoading: Bool = false
     ) {
+        let wasVisible = isVisible
         presentedTargetIdentifier = targetIdentifier
         presentedGeneration = generation
         viewModel.update(commands: commands, appName: appName, appIcon: appIcon)
         viewModel.isLoading = isLoading
-        centerOnActiveScreen()
+        // A fresh presentation re-places the palette on the screen under the pointer.
+        resizeToFitContent(anchoringTop: wasVisible)
         installKeyboardEventMonitor()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -191,21 +196,53 @@ final class PaletteWindowController: NSWindowController {
         }
     }
 
-    private func centerOnActiveScreen() {
+    func applyAppearance(_ mode: PaletteAppearanceMode) {
+        window?.appearance = MacCueTheme.nsAppearance(for: mode)
+    }
+
+    // MARK: - Layout
+
+    private func observeLayoutChanges() {
+        // objectWillChange fires before the new value lands, so defer to the next runloop turn.
+        viewModel.objectWillChange
+            .merge(with: settingsStore.objectWillChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.isVisible else {
+                    return
+                }
+                self.resizeToFitContent(anchoringTop: true)
+            }
+            .store(in: &layoutSubscriptions)
+    }
+
+    /// Sizes the window to the palette's content. With `anchoringTop` the top edge stays put so the
+    /// search field never moves while results grow or shrink below it.
+    private func resizeToFitContent(anchoringTop: Bool) {
         guard let window else {
             return
         }
 
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-        guard let screenFrame = screen?.visibleFrame else {
+        let screen = anchoringTop
+            ? (window.screen ?? NSScreen.main)
+            : (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
+        guard let visibleFrame = screen?.visibleFrame else {
             return
         }
 
-        let origin = NSPoint(
-            x: screenFrame.midX - window.frame.width / 2,
-            y: min(screenFrame.midY + 80 - window.frame.height / 2, screenFrame.maxY - window.frame.height)
+        let density = settingsStore.density
+        let frame = PaletteLayout.frame(
+            contentHeight: PaletteLayout.totalHeight(viewModel.layoutInput(density: density)),
+            currentFrame: anchoringTop ? window.frame : nil,
+            visibleFrame: visibleFrame,
+            maximumHeight: PaletteLayout.maximumHeight(density: density)
         )
-        window.setFrameOrigin(origin)
+
+        guard frame != window.frame else {
+            return
+        }
+        window.setFrame(frame, display: true)
+        window.invalidateShadow()
     }
 
     // MARK: - Keyboard
@@ -233,7 +270,13 @@ final class PaletteWindowController: NSWindowController {
                 return event
             }
 
-            return self.handleKeyboardAction(action) ? nil : event
+            // The view model routes by mode (list, actions menu, alias editor).
+            let effect = self.viewModel.handle(action)
+            guard effect != .unhandled else {
+                return event
+            }
+            self.apply(effect)
+            return nil
         }
     }
 
@@ -246,54 +289,20 @@ final class PaletteWindowController: NSWindowController {
         self.keyboardEventMonitor = nil
     }
 
-    private func handleKeyboardAction(_ action: PaletteKeyboardAction) -> Bool {
-        switch action {
-        case .moveSelection(let delta):
-            viewModel.moveSelection(by: delta)
-        case .pageMove(let pages):
-            viewModel.movePage(by: pages)
-        case .executeSelection:
-            if let command = viewModel.selectedCommand {
-                execute(command)
-            }
-        case .executeShortcut(let shortcut):
-            guard let command = viewModel.command(matchingShortcut: shortcut) else {
-                return false
-            }
-            execute(command)
-        case .enterSubmenu:
-            // Consumed even when there is nothing to enter, so Tab never moves focus out of the field.
-            viewModel.enterSubmenuForSelection()
-        case .exitSubmenu:
-            viewModel.exitSubmenu()
-        case .toggleActions:
-            viewModel.toggleActionsMenu()
-        case .toggleFavorite:
-            guard let command = viewModel.selectedCommand, !command.isSubmenu else {
-                return true
-            }
-            onToggleFavorite(command)
-        case .openSettings:
-            close()
-            onOpenSettings()
-        case .dismiss:
-            // Esc unwinds one level at a time: actions menu, then submenus, then the palette.
-            if viewModel.isActionsMenuPresented {
-                viewModel.isActionsMenuPresented = false
-            } else if !viewModel.exitSubmenu() {
+    private func apply(_ effect: PaletteEffect) {
+        switch effect {
+        case .unhandled, .handled:
+            break
+        case .execute(let command):
+            onExecute(command)
+        case .request(let request):
+            if request.closesPalette {
                 close()
             }
+            onRequest(request)
+        case .dismiss:
+            close()
         }
-        return true
-    }
-
-    private func execute(_ command: Command) {
-        if case .submenu(let path) = command.action {
-            viewModel.enterSubmenu(path: path)
-            return
-        }
-
-        onExecute(command)
     }
 
     // MARK: - Dismissal
@@ -320,6 +329,7 @@ final class PaletteWindowController: NSWindowController {
 
     override func close() {
         removeKeyboardEventMonitor()
+        viewModel.dismissActionsMenu()
         super.close()
     }
 }

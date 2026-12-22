@@ -19,6 +19,45 @@ struct SettingsMenuRuleCandidate: Identifiable, Equatable {
     let targetPath: [String]
 }
 
+enum SettingsTab: String, CaseIterable, Identifiable, Hashable {
+    case general
+    case appearance
+    case applications
+    case commands
+    case searchHistory
+    case about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .appearance: return "Appearance"
+        case .applications: return "Applications"
+        case .commands: return "Commands"
+        case .searchHistory: return "Search & History"
+        case .about: return "About"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .general: return "gearshape"
+        case .appearance: return "paintbrush"
+        case .applications: return "macwindow"
+        case .commands: return "command"
+        case .searchHistory: return "clock.arrow.circlepath"
+        case .about: return "info.circle"
+        }
+    }
+}
+
+/// Result of a backup import or export, shown inline in Settings.
+struct SettingsBackupResult: Equatable {
+    let isError: Bool
+    let message: String
+}
+
 struct SettingsMenuCommandSetting: Identifiable, Equatable {
     let id: String
     let title: String
@@ -42,15 +81,36 @@ final class SettingsViewModel: ObservableObject {
     @Published private(set) var isAccessibilityTrusted = false
     @Published private(set) var canCheckForUpdates = false
     @Published private(set) var automaticallyChecksForUpdates = false
+    @Published private(set) var appearanceMode: PaletteAppearanceMode = .system
+    @Published private(set) var density: PaletteDensity = .comfortable
+    @Published private(set) var showMenuPaths = true
+    @Published private(set) var showKeyboardShortcuts = true
+    @Published private(set) var enableBuiltInSystemCommands = false
+    @Published private(set) var recordUsageHistory = true
+    @Published private(set) var launchAtLoginEnabled = false
+    @Published private(set) var launchAtLoginRequiresApproval = false
+    @Published private(set) var launchAtLoginError: String?
+    @Published private(set) var hotKeyDescription: String?
+    /// Menu items in the current app that already use the palette hotkey.
+    @Published private(set) var hotKeyConflicts: [String] = []
+    @Published private(set) var backupResult: SettingsBackupResult?
+    @Published var selectedTab: SettingsTab = .general
+    /// Custom command the Commands tab should open in its editor (set by palette "Edit Command…").
+    @Published var editingCustomCommandID: String?
 
     private let store: RulesStore
     private let historyStore: CommandHistoryStore
     private let customCommandStore: CustomCommandStore
     private let paletteSettingsStore: PaletteSettingsStore
     private let currentApplicationProvider: () -> CurrentApplicationContext?
-    private let menuItemsProvider: () -> [ScannedMenuItem]
+    private var menuItems: [ScannedMenuItem]
     private let accessibilityPermissionProvider: () -> Bool
     private let updateController: UpdateControlling?
+    private let launchAtLoginService: LaunchAtLoginService
+    private let backupService: SettingsBackupService
+    private let hotKeyDescriptionProvider: () -> String?
+    private let resetAccessibilityHandler: (@escaping (Bool) -> Void) -> Void
+    private let hotKeyConflictDetector = HotKeyConflictDetector()
 
     init(
         store: RulesStore = RulesStore(),
@@ -73,16 +133,34 @@ final class SettingsViewModel: ObservableObject {
         historyStore: CommandHistoryStore = CommandHistoryStore(),
         customCommandStore: CustomCommandStore = CustomCommandStore(),
         paletteSettingsStore: PaletteSettingsStore = PaletteSettingsStore(),
-        updateController: UpdateControlling? = nil
+        updateController: UpdateControlling? = nil,
+        launchAtLoginService: LaunchAtLoginService = LaunchAtLoginService(),
+        backupService: SettingsBackupService? = nil,
+        hotKeyDescriptionProvider: @escaping () -> String? = { HotKeyManager.togglePaletteShortcutDescription() },
+        resetAccessibilityHandler: @escaping (@escaping (Bool) -> Void) -> Void = { completion in
+            AccessibilityPermissionService().resetAccessibilityPermission(completion: completion)
+        },
+        initialTab: SettingsTab = .general,
+        editingCustomCommandID: String? = nil
     ) {
         self.store = store
         self.historyStore = historyStore
         self.customCommandStore = customCommandStore
         self.paletteSettingsStore = paletteSettingsStore
         self.currentApplicationProvider = currentApplicationProvider
-        self.menuItemsProvider = menuItemsProvider
+        self.menuItems = menuItemsProvider()
         self.accessibilityPermissionProvider = accessibilityPermissionProvider
         self.updateController = updateController
+        self.launchAtLoginService = launchAtLoginService
+        self.backupService = backupService ?? SettingsBackupService(
+            rulesStore: store,
+            customCommandStore: customCommandStore,
+            paletteSettingsStore: paletteSettingsStore
+        )
+        self.hotKeyDescriptionProvider = hotKeyDescriptionProvider
+        self.resetAccessibilityHandler = resetAccessibilityHandler
+        self.selectedTab = initialTab
+        self.editingCustomCommandID = editingCustomCommandID
         refresh()
     }
 
@@ -103,7 +181,15 @@ final class SettingsViewModel: ObservableObject {
         commandShortcutOpensSettings = paletteSettingsStore.commandShortcutOpensSettings
         canCheckForUpdates = updateController?.canCheckForUpdates ?? false
         automaticallyChecksForUpdates = updateController?.automaticallyChecksForUpdates ?? false
-        let menuItems = menuItemsProvider()
+        appearanceMode = paletteSettingsStore.appearanceMode
+        density = paletteSettingsStore.density
+        showMenuPaths = paletteSettingsStore.showMenuPaths
+        showKeyboardShortcuts = paletteSettingsStore.showKeyboardShortcuts
+        enableBuiltInSystemCommands = paletteSettingsStore.enableBuiltInSystemCommands
+        recordUsageHistory = paletteSettingsStore.recordUsageHistory
+        launchAtLoginEnabled = launchAtLoginService.isEnabled
+        launchAtLoginRequiresApproval = launchAtLoginService.requiresApproval
+        refreshHotKeyConflicts()
         menuRuleCandidates = makeMenuRuleCandidates(
             from: menuItems,
             appScope: currentApplication?.bundleID,
@@ -115,6 +201,102 @@ final class SettingsViewModel: ObservableObject {
             aliasRules: store.menuCommandAliasRules
         )
     }
+
+    /// Swaps in menus scanned after the window opened (Settings never scans on the main thread).
+    func replaceMenuItems(_ items: [ScannedMenuItem]) {
+        menuItems = items
+        refresh()
+    }
+
+    func refreshHotKeyConflicts() {
+        hotKeyDescription = hotKeyDescriptionProvider()
+        guard let hotKeyDescription else {
+            hotKeyConflicts = []
+            return
+        }
+        hotKeyConflicts = hotKeyConflictDetector
+            .conflicts(for: hotKeyDescription, in: menuItems)
+            .map { $0.menuPath.joined(separator: " › ") }
+    }
+
+    // MARK: Palette appearance & search
+
+    func setAppearanceMode(_ mode: PaletteAppearanceMode) {
+        paletteSettingsStore.setAppearanceMode(mode)
+        refresh()
+    }
+
+    func setDensity(_ density: PaletteDensity) {
+        paletteSettingsStore.setDensity(density)
+        refresh()
+    }
+
+    func setShowMenuPaths(_ isEnabled: Bool) {
+        paletteSettingsStore.setShowMenuPaths(isEnabled)
+        refresh()
+    }
+
+    func setShowKeyboardShortcuts(_ isEnabled: Bool) {
+        paletteSettingsStore.setShowKeyboardShortcuts(isEnabled)
+        refresh()
+    }
+
+    func setEnableBuiltInSystemCommands(_ isEnabled: Bool) {
+        paletteSettingsStore.setEnableBuiltInSystemCommands(isEnabled)
+        refresh()
+    }
+
+    func setRecordUsageHistory(_ isEnabled: Bool) {
+        paletteSettingsStore.setRecordUsageHistory(isEnabled)
+        refresh()
+    }
+
+    // MARK: Launch at login & accessibility
+
+    func setLaunchAtLogin(_ isEnabled: Bool) {
+        do {
+            try launchAtLoginService.setEnabled(isEnabled)
+            launchAtLoginError = nil
+        } catch {
+            launchAtLoginError = error.localizedDescription
+        }
+        refresh()
+    }
+
+    func resetAccessibilityPermission() {
+        resetAccessibilityHandler { [weak self] _ in
+            self?.refresh()
+        }
+    }
+
+    // MARK: Backup
+
+    func exportBackup(to url: URL) {
+        do {
+            try backupService.exportJSON().write(to: url, options: .atomic)
+            backupResult = SettingsBackupResult(isError: false, message: "Exported settings to \(url.lastPathComponent).")
+        } catch {
+            backupResult = SettingsBackupResult(isError: true, message: "Export failed: \(error.localizedDescription)")
+        }
+    }
+
+    func importBackup(from url: URL, strategy: SettingsBackupService.ImportStrategy) {
+        do {
+            let data = try Data(contentsOf: url)
+            try backupService.importJSON(data, strategy: strategy)
+            let verb = strategy == .merge ? "Merged" : "Restored"
+            backupResult = SettingsBackupResult(isError: false, message: "\(verb) settings from \(url.lastPathComponent).")
+        } catch SettingsBackupError.unsupportedSchemaVersion(let version) {
+            backupResult = SettingsBackupResult(isError: true, message: "This backup uses an unsupported format (version \(version)).")
+        } catch is DecodingError {
+            backupResult = SettingsBackupResult(isError: true, message: "This file is not a MacCue backup.")
+        } catch {
+            backupResult = SettingsBackupResult(isError: true, message: "Import failed: \(error.localizedDescription)")
+        }
+        refresh()
+    }
+
+    // MARK: Behavior
 
     func setDefaultBehavior(_ behavior: AppBehaviorRule) {
         store.setDefaultBehavior(behavior)
@@ -317,6 +499,21 @@ final class SettingsViewModel: ObservableObject {
         return true
     }
 
+    func duplicateCustomCommand(id: String) {
+        guard let original = customCommands.first(where: { $0.id == id }) else {
+            return
+        }
+        saveCustomCommand(PaletteRequestHandler.duplicate(of: original))
+    }
+
+    func setCustomCommandEnabled(id: String, isEnabled: Bool) {
+        guard var command = customCommands.first(where: { $0.id == id }) else {
+            return
+        }
+        command.isEnabled = isEnabled
+        saveCustomCommand(command)
+    }
+
     func removeCustomCommand(id: String) {
         customCommandStore.remove(id: id)
         refresh()
@@ -374,7 +571,7 @@ final class SettingsViewModel: ObservableObject {
             }
     }
 
-    private static func menuCommandID(appScope: String?, targetPath: [String]) -> String {
+    static func menuCommandID(appScope: String?, targetPath: [String]) -> String {
         "menu:\(appScope ?? "global"):\(targetPath.joined(separator: "/"))"
     }
 

@@ -6,7 +6,8 @@ struct MacCueApp: App {
 
     var body: some Scene {
         Settings {
-            SettingsView()
+            // Settings live in SettingsWindowController (an agent app has no app menu to reach this scene).
+            EmptyView()
         }
     }
 }

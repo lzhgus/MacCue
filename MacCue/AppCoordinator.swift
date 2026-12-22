@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import os
 
 final class AppCoordinator {
@@ -27,6 +28,7 @@ final class AppCoordinator {
     private let paletteHotKeyRoutingPolicy = PaletteHotKeyRoutingPolicy()
     private let hotKeyConflictDetector = HotKeyConflictDetector()
     private let firstLaunchOnboardingStore = FirstLaunchOnboardingStore()
+    private let launchAtLoginService = LaunchAtLoginService()
     private let updateController: UpdateControlling?
 
     private let warmUpQueue = DispatchQueue(label: "com.maccue.menuWarmUp", qos: .utility)
@@ -40,17 +42,25 @@ final class AppCoordinator {
     private var activeScan: ScanCancellation?
     private var warmUpWorkItem: DispatchWorkItem?
     private var warmUpCancellation: ScanCancellation?
+    private var settingsMenuScan: ScanCancellation?
+    private var appearanceSubscription: AnyCancellable?
+    private var onboardingWindowController: OnboardingWindowController?
+
+    private var paletteRequestHandler: PaletteRequestHandler {
+        PaletteRequestHandler(
+            rulesStore: rulesStore,
+            customCommandStore: customCommandStore,
+            historyStore: commandHistoryStore
+        )
+    }
 
     private lazy var paletteWindowController = PaletteWindowController(
         settingsStore: paletteSettingsStore,
         onExecute: { [weak self] command in
             self?.execute(command)
         },
-        onOpenSettings: { [weak self] in
-            self?.showSettings()
-        },
-        onToggleFavorite: { [weak self] command in
-            self?.toggleFavorite(command)
+        onRequest: { [weak self] request in
+            self?.handlePaletteRequest(request)
         }
     )
 
@@ -71,6 +81,7 @@ final class AppCoordinator {
             self?.showPalette(trigger: .hotKey)
         }
         hotKeyManager.start()
+        observeAppearance()
         showFirstLaunchOnboardingIfNeeded()
     }
 
@@ -331,13 +342,78 @@ final class AppCoordinator {
         return "\(application.bundleIdentifier ?? "unknown"):\(application.processIdentifier)"
     }
 
-    private func toggleFavorite(_ command: Command) {
-        guard accessibilityPermissionService.isTrusted else {
-            return
-        }
+    // MARK: - Palette requests
 
-        let isFavorite = commandHistoryStore.rankSignals(for: command.id).isFavorite
-        commandHistoryStore.setFavorite(!isFavorite, for: command.id)
+    private func handlePaletteRequest(_ request: PaletteRequest) {
+        let handler = paletteRequestHandler
+        switch request {
+        case .commandAction(let action, let command):
+            apply(handler.handle(action, command: command))
+        case .setAliases(let command, let aliases):
+            apply(handler.setAliases(aliases, for: command))
+        case .openSettings:
+            showSettings()
+        case .openAccessibilitySettings:
+            _ = accessibilityPermissionService.requestTrustIfNeeded()
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+        case .enableTargetApp:
+            guard let bundleID = currentPaletteTargetBundleID() else {
+                return
+            }
+            rulesStore.setBehavior(.enabled, for: bundleID)
+            reopenPalette()
+        case .retryScan:
+            if let application = frontmostAppMonitor.frontmostApplication() {
+                menuCache.invalidate(MenuCacheKey(application: application))
+            }
+            reopenPalette()
+        }
+    }
+
+    private func apply(_ outcome: PaletteRequestHandler.Outcome) {
+        switch outcome {
+        case .none:
+            break
+        case .refreshPalette:
+            refreshPresentedPalette()
+        case .openSettings(let tab, let editingCustomCommandID):
+            showSettings(tab: tab, editingCustomCommandID: editingCustomCommandID)
+        case .confirmDelete(let command):
+            let alert = NSAlert()
+            alert.messageText = "Delete “\(command.title)”?"
+            alert.informativeText = "This custom command will be removed. This can’t be undone."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Delete")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn {
+                paletteRequestHandler.deleteCustomCommand(id: command.id)
+            }
+        }
+    }
+
+    /// Bundle ID of the app the palette is showing (its target identifier is "bundleID:pid").
+    private func currentPaletteTargetBundleID() -> String? {
+        if let bundleID = currentApplication?.bundleIdentifier {
+            return bundleID
+        }
+        guard let identifier = paletteWindowController.presentedTargetIdentifier,
+              let separator = identifier.lastIndex(of: ":")
+        else {
+            return nil
+        }
+        return String(identifier[..<separator])
+    }
+
+    /// Re-presents the palette for the frontmost app (never toggles it closed).
+    private func reopenPalette() {
+        paletteWindowController.close()
+        showPalette(trigger: .statusMenu)
+    }
+
+    private func refreshPresentedPalette() {
         paletteWindowController.updateCommands(
             buildCommands(menuItems: currentMenuItems, appScope: currentApplication?.bundleIdentifier),
             forTargetIdentifier: paletteWindowController.presentedTargetIdentifier,
@@ -391,25 +467,75 @@ final class AppCoordinator {
 
     // MARK: - Settings
 
-    private func showSettings() {
+    private func showSettings(tab: SettingsTab = .general, editingCustomCommandID: String? = nil) {
         let targetApplication = frontmostAppMonitor.frontmostApplication()
-        let targetMenuItems = menuItemsForSettingsTarget(targetApplication)
+        let cachedMenuItems = targetApplication.flatMap { menuCache.lookup(MenuCacheKey(application: $0)).items }
         let context = currentApplicationContext(for: targetApplication)
         let viewModel = SettingsViewModel(
             store: rulesStore,
             currentApplicationProvider: { context },
-            menuItemsProvider: { targetMenuItems },
+            menuItemsProvider: { cachedMenuItems ?? [] },
             accessibilityPermissionProvider: { [accessibilityPermissionService] in
                 accessibilityPermissionService.isTrusted
             },
             historyStore: commandHistoryStore,
             customCommandStore: customCommandStore,
             paletteSettingsStore: paletteSettingsStore,
-            updateController: updateController
+            updateController: updateController,
+            launchAtLoginService: launchAtLoginService,
+            resetAccessibilityHandler: { [accessibilityPermissionService] completion in
+                accessibilityPermissionService.resetAccessibilityPermission(completion: completion)
+            },
+            initialTab: tab,
+            editingCustomCommandID: editingCustomCommandID
         )
 
         NSApp.activate(ignoringOtherApps: true)
         SettingsWindowController.shared.showWindow(viewModel: viewModel)
+        SettingsWindowController.shared.applyAppearance(paletteSettingsStore.appearanceMode)
+
+        if cachedMenuItems == nil, let targetApplication {
+            scanMenusForSettings(targetApplication, viewModel: viewModel)
+        }
+    }
+
+    /// Settings opens immediately with whatever is cached; a cache miss is scanned off the main thread.
+    private func scanMenusForSettings(_ application: NSRunningApplication, viewModel: SettingsViewModel) {
+        guard accessibilityPermissionService.isTrusted else {
+            return
+        }
+
+        settingsMenuScan?.cancel()
+        let cancellation = ScanCancellation()
+        settingsMenuScan = cancellation
+        let scanner = menuScanner
+        let cache = menuCache
+        let cacheKey = MenuCacheKey(application: application)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak viewModel] in
+            let items = scanner.scan(application: application, isCancelled: { cancellation.isCancelled })
+            guard !cancellation.isCancelled, !items.isEmpty else {
+                return
+            }
+            cache.store(items, for: cacheKey)
+            DispatchQueue.main.async {
+                guard !cancellation.isCancelled else {
+                    return
+                }
+                viewModel?.replaceMenuItems(items)
+            }
+        }
+    }
+
+    private func observeAppearance() {
+        appearanceSubscription = paletteSettingsStore.$appearanceMode
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] mode in
+                self?.paletteWindowController.applyAppearance(mode)
+                SettingsWindowController.shared.applyAppearance(mode)
+                self?.onboardingWindowController?.applyAppearance(mode)
+            }
     }
 
     private func showFirstLaunchOnboardingIfNeeded() {
@@ -421,8 +547,32 @@ final class AppCoordinator {
 
         firstLaunchOnboardingStore.markAccessibilityOnboardingShown()
         DispatchQueue.main.async { [weak self] in
-            self?.showSettings()
+            self?.showOnboarding()
         }
+    }
+
+    private func showOnboarding() {
+        let viewModel = OnboardingViewModel(
+            accessibilityPermissionProvider: { [accessibilityPermissionService] in
+                accessibilityPermissionService.isTrusted
+            },
+            hotKeyDescriptionProvider: { HotKeyManager.togglePaletteShortcutDescription() },
+            launchAtLoginService: launchAtLoginService
+        )
+        let controller = OnboardingWindowController(
+            viewModel: viewModel,
+            onOpenAccessibilitySettings: { [weak self] in
+                self?.handlePaletteRequest(.openAccessibilitySettings)
+            },
+            onTryMacCue: { [weak self] in
+                self?.onboardingWindowController?.close()
+                self?.showPalette(trigger: .statusMenu)
+            }
+        )
+        controller.applyAppearance(paletteSettingsStore.appearanceMode)
+        onboardingWindowController = controller
+        NSApp.activate(ignoringOtherApps: true)
+        controller.showWindow(nil)
     }
 
     private func currentApplicationContext(for application: NSRunningApplication?) -> CurrentApplicationContext? {
@@ -434,24 +584,6 @@ final class AppCoordinator {
             name: application.localizedName ?? bundleID,
             bundleID: bundleID
         )
-    }
-
-    /// Settings is not latency-critical, so a synchronous scan is acceptable on a cache miss.
-    private func menuItemsForSettingsTarget(_ application: NSRunningApplication?) -> [ScannedMenuItem] {
-        guard accessibilityPermissionService.isTrusted, let application else {
-            return []
-        }
-
-        let cacheKey = MenuCacheKey(application: application)
-        if let cachedMenuItems = menuCache.lookup(cacheKey).items {
-            return cachedMenuItems
-        }
-
-        let menuItems = menuScanner.scan(application: application)
-        if !menuItems.isEmpty {
-            menuCache.store(menuItems, for: cacheKey)
-        }
-        return menuItems
     }
 
     // MARK: - Execution

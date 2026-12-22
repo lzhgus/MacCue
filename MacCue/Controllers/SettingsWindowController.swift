@@ -17,18 +17,29 @@ final class SettingsWindowController {
         }
 
         let hostingView = NSHostingView(rootView: SettingsView(viewModel: viewModel))
+        // The window, not SwiftUI, owns the size so it stays freely resizable.
+        hostingView.sizingOptions = []
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
-            styleMask: [.titled, .closable, .miniaturizable],
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "MacCue"
+        window.toolbarStyle = .unified
+        window.contentMinSize = NSSize(width: 680, height: 480)
         window.isReleasedWhenClosed = false
-        window.center()
+        window.setFrameAutosaveName("MacCueSettings")
         window.contentView = hostingView
+        if window.frame.origin == .zero {
+            window.center()
+        }
         window.makeKeyAndOrderFront(nil)
         self.window = window
         self.hostingView = hostingView
+    }
+
+    func applyAppearance(_ mode: PaletteAppearanceMode) {
+        window?.appearance = MacCueTheme.nsAppearance(for: mode)
     }
 }
