@@ -1,6 +1,17 @@
 import AppKit
+import os
 
 final class AppCoordinator {
+    private enum PaletteTrigger {
+        case hotKey
+        case statusMenu
+    }
+
+    /// Wait after an app activates before warming its menu cache, so fast app switching
+    /// (⌘Tab cycling) does not scan every app passed over.
+    private static let warmUpDebounce: DispatchTimeInterval = .milliseconds(300)
+    private static let logger = Logger(subsystem: "com.maccue.app", category: "Execution")
+
     private let hotKeyManager = HotKeyManager()
     private let accessibilityPermissionService = AccessibilityPermissionService()
     private let frontmostAppMonitor = FrontmostAppMonitor()
@@ -14,28 +25,56 @@ final class AppCoordinator {
     private let rulesStore = RulesStore()
     private let paletteSettingsStore = PaletteSettingsStore()
     private let paletteHotKeyRoutingPolicy = PaletteHotKeyRoutingPolicy()
+    private let hotKeyConflictDetector = HotKeyConflictDetector()
     private let firstLaunchOnboardingStore = FirstLaunchOnboardingStore()
+    private let updateController: UpdateControlling?
 
+    private let warmUpQueue = DispatchQueue(label: "com.maccue.menuWarmUp", qos: .utility)
+    private let menuExecutionQueue = DispatchQueue(label: "com.maccue.menuExecution", qos: .userInitiated)
+
+    // Main-thread state.
     private var statusItem: NSStatusItem?
     private var currentApplication: NSRunningApplication?
     private var currentMenuItems: [ScannedMenuItem] = []
+    private var paletteGeneration = 0
+    private var activeScan: ScanCancellation?
+    private var warmUpWorkItem: DispatchWorkItem?
+    private var warmUpCancellation: ScanCancellation?
 
     private lazy var paletteWindowController = PaletteWindowController(
         settingsStore: paletteSettingsStore,
         onExecute: { [weak self] command in
             self?.execute(command)
+        },
+        onOpenSettings: { [weak self] in
+            self?.showSettings()
+        },
+        onToggleFavorite: { [weak self] command in
+            self?.toggleFavorite(command)
         }
     )
 
+    init(updateController: UpdateControlling? = nil) {
+        self.updateController = updateController
+    }
+
     func start() {
         configureStatusItem()
+        frontmostAppMonitor.onExternalApplicationActivated = { [weak self] application in
+            self?.scheduleWarmUp(for: application)
+        }
+        frontmostAppMonitor.onApplicationTerminated = { [weak self] processIdentifier in
+            self?.menuCache.invalidate(processIdentifier: Int(processIdentifier))
+        }
         frontmostAppMonitor.start()
         hotKeyManager.onTogglePalette = { [weak self] in
-            self?.showPalette()
+            self?.showPalette(trigger: .hotKey)
         }
         hotKeyManager.start()
         showFirstLaunchOnboardingIfNeeded()
     }
+
+    // MARK: - Status item
 
     private func configureStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -58,6 +97,13 @@ final class AppCoordinator {
             keyEquivalent: ",",
             symbolName: "gearshape"
         ))
+        if updateController != nil {
+            menu.addItem(statusMenuItem(
+                title: String(localized: "Check for Updates…"),
+                action: #selector(checkForUpdates),
+                symbolName: "arrow.triangle.2.circlepath"
+            ))
+        }
         menu.addItem(.separator())
         menu.addItem(statusMenuItem(
             title: String(localized: "Quit MacCue"),
@@ -88,37 +134,262 @@ final class AppCoordinator {
         return menuItem
     }
 
-    private func showPalette() {
-        if shouldForwardPaletteHotKeyToFrontmostApplication() {
-            paletteWindowController.close()
-            hotKeyManager.forwardTogglePaletteShortcut()
+    @objc private func openPalette() {
+        showPalette(trigger: .statusMenu)
+    }
+
+    @objc private func openSettings() {
+        showSettings()
+    }
+
+    @objc private func checkForUpdates() {
+        updateController?.checkForUpdates()
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - Palette
+
+    /// Never scans synchronously: shows cached commands (fresh or stale) or a loading palette
+    /// immediately, then streams a background scan in when the cache was not fresh.
+    private func showPalette(trigger: PaletteTrigger) {
+        let signposter = PerformanceSignposts.signposter
+        let signpostState = signposter.beginInterval("PalettePresent", id: signposter.makeSignpostID())
+        defer { signposter.endInterval("PalettePresent", signpostState) }
+
+        paletteGeneration += 1
+        let generation = paletteGeneration
+        activeScan?.cancel()
+        activeScan = nil
+
+        guard accessibilityPermissionService.isTrusted else {
+            setCurrentTarget(nil, menuItems: [])
+            present([accessibilityCommand()], application: nil, generation: generation) { viewModel in
+                viewModel.isAccessibilityMissing = true
+            }
             return
         }
 
-        let commands = loadCommandsForFrontmostApplication()
-        let appName = currentApplication?.localizedName ?? currentApplication?.bundleIdentifier
-        let appIcon = currentApplication?.icon
-        let targetIdentifier = targetIdentifier(for: currentApplication)
-        NSApp.activate(ignoringOtherApps: true)
-        paletteWindowController.presentOrToggle(
+        guard let application = frontmostAppMonitor.frontmostApplication() else {
+            setCurrentTarget(nil, menuItems: [])
+            present(buildCommands(menuItems: [], appScope: nil), application: nil, generation: generation)
+            return
+        }
+
+        let behavior = application.bundleIdentifier.map(rulesStore.behavior(for:)) ?? rulesStore.defaultBehavior
+        let cacheKey = MenuCacheKey(application: application)
+        let lookup = menuCache.lookup(cacheKey)
+
+        if trigger == .hotKey {
+            let targetOwnsHotKey = behavior == .auto && targetMenusUsePaletteHotKey(lookup.items)
+            if paletteHotKeyRoutingPolicy.action(for: behavior, targetOwnsHotKey: targetOwnsHotKey) == .forwardShortcut {
+                paletteWindowController.close()
+                hotKeyManager.forwardTogglePaletteShortcut()
+                return
+            }
+        }
+
+        if behavior == .disabled {
+            setCurrentTarget(nil, menuItems: [])
+            present([], application: application, generation: generation) { viewModel in
+                viewModel.isTargetAppDisabled = true
+            }
+            return
+        }
+
+        let cachedItems = lookup.items ?? []
+        setCurrentTarget(application, menuItems: cachedItems)
+
+        var isMiss = false
+        if case .miss = lookup {
+            isMiss = true
+        }
+
+        let didShow = present(
+            buildCommands(menuItems: cachedItems, appScope: application.bundleIdentifier),
+            application: application,
+            generation: generation,
+            isLoading: isMiss
+        )
+
+        if case .fresh = lookup {
+            return
+        }
+
+        if didShow {
+            refreshMenusInBackground(for: application, cacheKey: cacheKey, generation: generation)
+        }
+    }
+
+    @discardableResult
+    private func present(
+        _ commands: [Command],
+        application: NSRunningApplication?,
+        generation: Int,
+        isLoading: Bool = false,
+        configure: (PaletteViewModel) -> Void = { _ in }
+    ) -> Bool {
+        let didShow = paletteWindowController.presentOrToggle(
             commands: commands,
-            appName: appName,
-            appIcon: appIcon,
-            targetIdentifier: targetIdentifier
+            appName: application?.localizedName ?? application?.bundleIdentifier,
+            appIcon: application?.icon,
+            targetIdentifier: targetIdentifier(for: application),
+            generation: generation,
+            isLoading: isLoading
+        )
+
+        if didShow {
+            let viewModel = paletteWindowController.viewModel
+            viewModel.isAccessibilityMissing = false
+            viewModel.isTargetAppDisabled = false
+            configure(viewModel)
+        }
+
+        return didShow
+    }
+
+    private func refreshMenusInBackground(
+        for application: NSRunningApplication,
+        cacheKey: MenuCacheKey,
+        generation: Int
+    ) {
+        let cancellation = ScanCancellation()
+        activeScan = cancellation
+        let scanner = menuScanner
+        let cache = menuCache
+        let targetIdentifier = targetIdentifier(for: application)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let items = scanner.scan(application: application, isCancelled: { cancellation.isCancelled })
+            guard !cancellation.isCancelled else {
+                return
+            }
+
+            // An empty scan usually means the app did not answer in time; do not cache it.
+            if !items.isEmpty {
+                cache.store(items, for: cacheKey)
+            }
+
+            DispatchQueue.main.async {
+                guard let self,
+                      !cancellation.isCancelled,
+                      self.paletteGeneration == generation,
+                      self.currentApplication?.processIdentifier == application.processIdentifier
+                else {
+                    return
+                }
+
+                self.activeScan = nil
+                let menuItems = items.isEmpty ? self.currentMenuItems : items
+                self.currentMenuItems = menuItems
+                self.paletteWindowController.updateCommands(
+                    self.buildCommands(menuItems: menuItems, appScope: application.bundleIdentifier),
+                    forTargetIdentifier: targetIdentifier,
+                    generation: generation
+                )
+            }
+        }
+    }
+
+    private func buildCommands(menuItems: [ScannedMenuItem], appScope: String?) -> [Command] {
+        commandIndex.commands(
+            from: menuItems,
+            customCommands: customCommandStore.customCommands,
+            appScope: appScope,
+            menuBlacklistRules: rulesStore.menuBlacklistRules,
+            menuCommandAliasRules: rulesStore.menuCommandAliasRules,
+            includeSubmenus: true,
+            includeBuiltInSystemCommands: paletteSettingsStore.enableBuiltInSystemCommands,
+            rankSignalsForCommandID: { [commandHistoryStore] commandID in
+                commandHistoryStore.rankSignals(for: commandID)
+            }
         )
     }
 
-    private func shouldForwardPaletteHotKeyToFrontmostApplication() -> Bool {
-        guard
-            accessibilityPermissionService.isTrusted,
-            let application = frontmostAppMonitor.frontmostApplication(),
-            let bundleID = application.bundleIdentifier
-        else {
+    private func setCurrentTarget(_ application: NSRunningApplication?, menuItems: [ScannedMenuItem]) {
+        currentApplication = application
+        currentMenuItems = menuItems
+    }
+
+    /// `.auto` apps keep the hotkey when their own menus already bind it (e.g. ⌘⇧P in VS Code).
+    /// Uses cached menus only, so the decision never waits on a scan.
+    private func targetMenusUsePaletteHotKey(_ menuItems: [ScannedMenuItem]?) -> Bool {
+        guard let menuItems, let hotKey = hotKeyManager.togglePaletteShortcutDescription() else {
             return false
         }
 
-        return paletteHotKeyRoutingPolicy.action(for: rulesStore.behavior(for: bundleID)) == .forwardShortcut
+        return !hotKeyConflictDetector.conflicts(for: hotKey, in: menuItems).isEmpty
     }
+
+    private func targetIdentifier(for application: NSRunningApplication?) -> String? {
+        guard let application else {
+            return nil
+        }
+
+        return "\(application.bundleIdentifier ?? "unknown"):\(application.processIdentifier)"
+    }
+
+    private func toggleFavorite(_ command: Command) {
+        guard accessibilityPermissionService.isTrusted else {
+            return
+        }
+
+        let isFavorite = commandHistoryStore.rankSignals(for: command.id).isFavorite
+        commandHistoryStore.setFavorite(!isFavorite, for: command.id)
+        paletteWindowController.updateCommands(
+            buildCommands(menuItems: currentMenuItems, appScope: currentApplication?.bundleIdentifier),
+            forTargetIdentifier: paletteWindowController.presentedTargetIdentifier,
+            generation: paletteWindowController.presentedGeneration
+        )
+    }
+
+    // MARK: - Menu warm-up
+
+    private func scheduleWarmUp(for application: NSRunningApplication) {
+        warmUpWorkItem?.cancel()
+        warmUpCancellation?.cancel()
+
+        let cancellation = ScanCancellation()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.warmUp(application, cancellation: cancellation)
+        }
+        warmUpCancellation = cancellation
+        warmUpWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.warmUpDebounce, execute: workItem)
+    }
+
+    private func warmUp(_ application: NSRunningApplication, cancellation: ScanCancellation) {
+        guard accessibilityPermissionService.isTrusted,
+              !application.isTerminated,
+              application.processIdentifier != 0
+        else {
+            return
+        }
+
+        if let bundleID = application.bundleIdentifier, rulesStore.behavior(for: bundleID) == .disabled {
+            return
+        }
+
+        let cacheKey = MenuCacheKey(application: application)
+        if case .fresh = menuCache.lookup(cacheKey) {
+            return
+        }
+
+        let scanner = menuScanner
+        let cache = menuCache
+        warmUpQueue.async {
+            let items = scanner.scan(application: application, isCancelled: { cancellation.isCancelled })
+            guard !cancellation.isCancelled, !items.isEmpty else {
+                return
+            }
+
+            cache.store(items, for: cacheKey)
+        }
+    }
+
+    // MARK: - Settings
 
     private func showSettings() {
         let targetApplication = frontmostAppMonitor.frontmostApplication()
@@ -133,7 +404,8 @@ final class AppCoordinator {
             },
             historyStore: commandHistoryStore,
             customCommandStore: customCommandStore,
-            paletteSettingsStore: paletteSettingsStore
+            paletteSettingsStore: paletteSettingsStore,
+            updateController: updateController
         )
 
         NSApp.activate(ignoringOtherApps: true)
@@ -153,67 +425,6 @@ final class AppCoordinator {
         }
     }
 
-    @objc private func openPalette() {
-        showPalette()
-    }
-
-    @objc private func openSettings() {
-        showSettings()
-    }
-
-    @objc private func quit() {
-        NSApp.terminate(nil)
-    }
-
-    private func loadCommandsForFrontmostApplication() -> [Command] {
-        guard accessibilityPermissionService.isTrusted else {
-            currentApplication = nil
-            currentMenuItems = []
-            return [accessibilityCommand()]
-        }
-
-        guard let application = frontmostAppMonitor.frontmostApplication() else {
-            currentApplication = nil
-            currentMenuItems = []
-            return []
-        }
-
-        let bundleID = application.bundleIdentifier
-        if let bundleID, rulesStore.behavior(for: bundleID) == .disabled {
-            currentApplication = nil
-            currentMenuItems = []
-            return []
-        }
-
-        currentApplication = application
-        let cacheKey = MenuCacheKey(application: application)
-        if let cachedMenuItems = menuCache.items(for: cacheKey) {
-            currentMenuItems = cachedMenuItems
-        } else {
-            currentMenuItems = menuScanner.scan(application: application)
-            menuCache.store(currentMenuItems, for: cacheKey)
-        }
-
-        return commandIndex.commands(
-            from: currentMenuItems,
-            customCommands: customCommandStore.customCommands,
-            appScope: bundleID,
-            menuBlacklistRules: rulesStore.menuBlacklistRules,
-            menuCommandAliasRules: rulesStore.menuCommandAliasRules,
-            rankSignalsForCommandID: { [commandHistoryStore] commandID in
-                commandHistoryStore.rankSignals(for: commandID)
-            }
-        )
-    }
-
-    private func targetIdentifier(for application: NSRunningApplication?) -> String? {
-        guard let application else {
-            return nil
-        }
-
-        return "\(application.bundleIdentifier ?? "unknown"):\(application.processIdentifier)"
-    }
-
     private func currentApplicationContext(for application: NSRunningApplication?) -> CurrentApplicationContext? {
         guard let application, let bundleID = application.bundleIdentifier else {
             return nil
@@ -225,20 +436,25 @@ final class AppCoordinator {
         )
     }
 
+    /// Settings is not latency-critical, so a synchronous scan is acceptable on a cache miss.
     private func menuItemsForSettingsTarget(_ application: NSRunningApplication?) -> [ScannedMenuItem] {
         guard accessibilityPermissionService.isTrusted, let application else {
             return []
         }
 
         let cacheKey = MenuCacheKey(application: application)
-        if let cachedMenuItems = menuCache.items(for: cacheKey) {
+        if let cachedMenuItems = menuCache.lookup(cacheKey).items {
             return cachedMenuItems
         }
 
         let menuItems = menuScanner.scan(application: application)
-        menuCache.store(menuItems, for: cacheKey)
+        if !menuItems.isEmpty {
+            menuCache.store(menuItems, for: cacheKey)
+        }
         return menuItems
     }
+
+    // MARK: - Execution
 
     private func accessibilityCommand() -> Command {
         let command = CustomCommand(
@@ -266,51 +482,127 @@ final class AppCoordinator {
     }
 
     private func execute(_ command: Command) {
+        let viewModel = paletteWindowController.viewModel
+        viewModel.lastErrorMessage = nil
+
         switch command.action {
+        case .submenu(let path):
+            viewModel.enterSubmenu(path: path)
         case .custom(let customCommand):
-            guard confirmExecutionIfNeeded(for: customCommand) else {
-                paletteWindowController.close()
-                return
-            }
-
-            try? commandExecutor.execute(customCommand: customCommand)
-            commandHistoryStore.recordUsage(for: command.id)
-            paletteWindowController.close()
+            executeCustom(customCommand, commandID: command.id, source: command.source)
         case .menu(let path):
-            let didPerform = menuCommandPerformer.perform(
-                path: path,
-                in: currentMenuItems,
-                prepareTargetApplication: { [weak self] in
-                    self?.paletteWindowController.close()
-                    self?.currentApplication?.activate()
-                },
-                scheduleExecution: { execution in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200), execute: execution)
-                },
-                execute: { [commandExecutor] item in
-                    commandExecutor.execute(menuItem: item)
-                }
-            )
+            executeMenu(path: path, commandID: command.id)
+        }
+    }
 
-            if didPerform {
-                commandHistoryStore.recordUsage(for: command.id)
-            } else {
-                paletteWindowController.close()
+    private func executeCustom(_ customCommand: CustomCommand, commandID: String, source: CommandSource) {
+        let requiresConfirmation = source == .system
+            ? BuiltInSystemCommandProvider.confirmationRequiredCommandIDs.contains(commandID)
+            : CustomCommandExecutionPolicy.requiresConfirmation(for: customCommand)
+
+        guard !requiresConfirmation || confirmExecution(of: customCommand) else {
+            paletteWindowController.close()
+            return
+        }
+
+        paletteWindowController.close()
+        let executor = commandExecutor
+        Task { @MainActor [weak self] in
+            do {
+                try await executor.executeAsync(customCommand: customCommand)
+                self?.recordUsage(of: commandID)
+            } catch {
+                Self.logger.error("Custom command \(commandID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                self?.reportExecutionFailure(error.localizedDescription)
             }
         }
     }
 
-    private func confirmExecutionIfNeeded(for command: CustomCommand) -> Bool {
-        guard CustomCommandExecutionPolicy.requiresConfirmation(for: command) else {
-            return true
+    private func executeMenu(path: [String], commandID: String) {
+        let application = currentApplication
+        let scanner = menuScanner
+        let executor = commandExecutor
+        let delay = menuCommandPerformer.executionDelay
+        let executionQueue = menuExecutionQueue
+
+        let didSchedule = menuCommandPerformer.perform(
+            path: path,
+            in: currentMenuItems,
+            prepareTargetApplication: { [weak self] in
+                self?.paletteWindowController.close()
+                // The non-activating palette leaves the target frontmost; only re-activate if
+                // something else (e.g. MacCue's Settings window) took over meanwhile.
+                if let application, !application.isActive {
+                    _ = application.activate()
+                }
+            },
+            scheduleExecution: { work in
+                // AX presses can block until the target answers, so keep them off the main thread.
+                executionQueue.asyncAfter(deadline: .now() + delay, execute: work)
+            },
+            execute: { item in
+                executor.execute(menuItem: item)
+            },
+            reResolve: { path in
+                application.flatMap { scanner.resolveMenuItem(path: path, in: $0) }
+            },
+            syntheticShortcutFallback: { shortcut in
+                application.map { SyntheticShortcutSender.send(shortcut, to: $0.processIdentifier) } ?? false
+            },
+            completion: { [weak self] outcome in
+                DispatchQueue.main.async {
+                    self?.handleMenuExecutionOutcome(outcome, commandID: commandID, application: application)
+                }
+            }
+        )
+
+        if !didSchedule {
+            paletteWindowController.close()
+            reportExecutionFailure("The menu item is no longer available.")
+        }
+    }
+
+    private func handleMenuExecutionOutcome(
+        _ outcome: MenuCommandPerformer.Outcome,
+        commandID: String,
+        application: NSRunningApplication?
+    ) {
+        guard outcome.succeeded else {
+            Self.logger.error("Menu command \(commandID, privacy: .public) failed after all fallbacks")
+            reportExecutionFailure("The menu command could not be performed.")
+            return
         }
 
+        recordUsage(of: commandID)
+        if outcome != .pressed, let application {
+            // The cached elements were stale; rescan next time.
+            menuCache.invalidate(MenuCacheKey(application: application))
+        }
+    }
+
+    private func recordUsage(of commandID: String) {
+        guard paletteSettingsStore.recordUsageHistory else {
+            return
+        }
+
+        commandHistoryStore.recordUsage(for: commandID)
+    }
+
+    /// The palette is already closed when execution finishes; the error is kept on the view model
+    /// for the next presentation to surface, and the beep gives immediate feedback.
+    private func reportExecutionFailure(_ message: String) {
+        paletteWindowController.viewModel.lastErrorMessage = message
+        NSSound.beep()
+    }
+
+    private func confirmExecution(of command: CustomCommand) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Run “\(command.title)”?"
         alert.informativeText = "This \(displayName(for: command.kind)) command can run actions on your Mac."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Run")
         alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -325,6 +617,20 @@ final class AppCoordinator {
         case .shortcut:
             return "Shortcut"
         }
+    }
+}
+
+/// Thread-safe cancellation flag shared between the main thread and a background scan.
+final class ScanCancellation {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.withLock { cancelled }
+    }
+
+    func cancel() {
+        lock.withLock { cancelled = true }
     }
 }
 
@@ -352,7 +658,16 @@ struct PaletteHotKeyRoutingPolicy {
         case forwardShortcut
     }
 
-    func action(for behavior: AppBehaviorRule) -> Action {
-        behavior == .disabled ? .forwardShortcut : .showPalette
+    /// - Parameter targetOwnsHotKey: The target app's own menus bind the palette hotkey.
+    ///   Only consulted for `.auto`, which then yields the key to the app.
+    func action(for behavior: AppBehaviorRule, targetOwnsHotKey: Bool = false) -> Action {
+        switch behavior {
+        case .disabled:
+            return .forwardShortcut
+        case .auto:
+            return targetOwnsHotKey ? .forwardShortcut : .showPalette
+        case .enabled:
+            return .showPalette
+        }
     }
 }

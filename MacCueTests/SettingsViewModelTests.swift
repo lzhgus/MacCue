@@ -568,3 +568,59 @@ final class SettingsViewModelTests: XCTestCase {
         XCTAssertFalse(store.shouldShowAccessibilityOnboarding)
     }
 }
+
+final class SettingsViewModelUpdateTests: XCTestCase {
+    private final class FakeUpdateController: UpdateControlling {
+        var canCheckForUpdates = true
+        var automaticallyChecksForUpdates = false
+        var checkCount = 0
+
+        func checkForUpdates() {
+            checkCount += 1
+        }
+    }
+
+    func testExposesAndControlsUpdater() {
+        let suiteName = "MacCueTests.Updates.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let updater = FakeUpdateController()
+        let viewModel = SettingsViewModel(
+            store: RulesStore(defaults: defaults),
+            currentApplicationProvider: { nil },
+            accessibilityPermissionProvider: { true },
+            historyStore: CommandHistoryStore(userDefaults: defaults),
+            customCommandStore: CustomCommandStore(defaults: defaults),
+            paletteSettingsStore: PaletteSettingsStore(defaults: defaults),
+            updateController: updater
+        )
+
+        XCTAssertTrue(viewModel.canCheckForUpdates)
+        XCTAssertFalse(viewModel.automaticallyChecksForUpdates)
+
+        viewModel.setAutomaticallyChecksForUpdates(true)
+        viewModel.checkForUpdates()
+
+        XCTAssertTrue(updater.automaticallyChecksForUpdates)
+        XCTAssertTrue(viewModel.automaticallyChecksForUpdates)
+        XCTAssertEqual(updater.checkCount, 1)
+    }
+
+    func testWithoutUpdaterControlsAreUnavailable() {
+        let viewModel = SettingsViewModel(currentApplicationProvider: { nil }, accessibilityPermissionProvider: { true })
+
+        XCTAssertFalse(viewModel.canCheckForUpdates)
+        viewModel.checkForUpdates() // no-op, must not crash
+    }
+}
+
+final class PaletteWindowControllerStreamingTests: XCTestCase {
+    func testIgnoresStreamedCommandsWhenPaletteIsNotVisible() {
+        let controller = PaletteWindowController(onExecute: { _ in })
+
+        let applied = controller.updateCommands([], forTargetIdentifier: "com.example:1", generation: 1)
+
+        XCTAssertFalse(applied)
+        XCTAssertFalse(controller.isVisible)
+    }
+}

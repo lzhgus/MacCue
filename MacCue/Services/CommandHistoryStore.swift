@@ -18,6 +18,7 @@ final class CommandHistoryStore {
 
     private let userDefaults: UserDefaults
     private let storageKey: String
+    private let cache = DecodedDefaultsCache()
 
     init(userDefaults: UserDefaults = .standard, storageKey: String = "MacCue.commandHistory") {
         self.userDefaults = userDefaults
@@ -82,22 +83,14 @@ final class CommandHistoryStore {
     }
 
     func clear() {
-        userDefaults.removeObject(forKey: storageKey)
+        cache.remove(forKey: storageKey, in: userDefaults)
     }
 
     private func records() -> [String: Record] {
-        guard let data = userDefaults.data(forKey: storageKey) else {
-            return [:]
-        }
-
-        return (try? JSONDecoder().decode([String: Record].self, from: data)) ?? [:]
+        cache.value([String: Record].self, forKey: storageKey, in: userDefaults) ?? [:]
     }
 
     private func save(_ records: [String: Record]) {
-        guard let data = try? JSONEncoder().encode(records) else {
-            return
-        }
-
-        userDefaults.set(data, forKey: storageKey)
+        cache.set(records, forKey: storageKey, in: userDefaults)
     }
 }

@@ -27,6 +27,15 @@ final class HotKeyManager {
         }
     }
 
+    /// The palette hotkey as display symbols (e.g. "⇧⌘P"). Call on the main thread.
+    func togglePaletteShortcutDescription() -> String? {
+        guard let shortcut = KeyboardShortcuts.getShortcut(for: .togglePalette) else {
+            return nil
+        }
+
+        return MainActor.assumeIsolated { shortcut.description }
+    }
+
     func forwardTogglePaletteShortcut() {
         repeatGuard.handleKeyUp()
 

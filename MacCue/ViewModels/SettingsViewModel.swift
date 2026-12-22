@@ -1,6 +1,13 @@
 import AppKit
 import Foundation
 
+/// Software-update controls, abstracted so tests do not need Sparkle.
+protocol UpdateControlling: AnyObject {
+    var canCheckForUpdates: Bool { get }
+    var automaticallyChecksForUpdates: Bool { get set }
+    func checkForUpdates()
+}
+
 struct CurrentApplicationContext: Equatable {
     let name: String
     let bundleID: String
@@ -33,6 +40,8 @@ final class SettingsViewModel: ObservableObject {
     @Published private(set) var showCheckedStatus = true
     @Published private(set) var commandShortcutOpensSettings = false
     @Published private(set) var isAccessibilityTrusted = false
+    @Published private(set) var canCheckForUpdates = false
+    @Published private(set) var automaticallyChecksForUpdates = false
 
     private let store: RulesStore
     private let historyStore: CommandHistoryStore
@@ -41,6 +50,7 @@ final class SettingsViewModel: ObservableObject {
     private let currentApplicationProvider: () -> CurrentApplicationContext?
     private let menuItemsProvider: () -> [ScannedMenuItem]
     private let accessibilityPermissionProvider: () -> Bool
+    private let updateController: UpdateControlling?
 
     init(
         store: RulesStore = RulesStore(),
@@ -62,7 +72,8 @@ final class SettingsViewModel: ObservableObject {
         },
         historyStore: CommandHistoryStore = CommandHistoryStore(),
         customCommandStore: CustomCommandStore = CustomCommandStore(),
-        paletteSettingsStore: PaletteSettingsStore = PaletteSettingsStore()
+        paletteSettingsStore: PaletteSettingsStore = PaletteSettingsStore(),
+        updateController: UpdateControlling? = nil
     ) {
         self.store = store
         self.historyStore = historyStore
@@ -71,6 +82,7 @@ final class SettingsViewModel: ObservableObject {
         self.currentApplicationProvider = currentApplicationProvider
         self.menuItemsProvider = menuItemsProvider
         self.accessibilityPermissionProvider = accessibilityPermissionProvider
+        self.updateController = updateController
         refresh()
     }
 
@@ -89,6 +101,8 @@ final class SettingsViewModel: ObservableObject {
         commandHistoryEntries = historyStore.entries()
         showCheckedStatus = paletteSettingsStore.showCheckedStatus
         commandShortcutOpensSettings = paletteSettingsStore.commandShortcutOpensSettings
+        canCheckForUpdates = updateController?.canCheckForUpdates ?? false
+        automaticallyChecksForUpdates = updateController?.automaticallyChecksForUpdates ?? false
         let menuItems = menuItemsProvider()
         menuRuleCandidates = makeMenuRuleCandidates(
             from: menuItems,
@@ -216,6 +230,15 @@ final class SettingsViewModel: ObservableObject {
 
     func setCommandShortcutOpensSettings(_ isEnabled: Bool) {
         paletteSettingsStore.setCommandShortcutOpensSettings(isEnabled)
+        refresh()
+    }
+
+    func checkForUpdates() {
+        updateController?.checkForUpdates()
+    }
+
+    func setAutomaticallyChecksForUpdates(_ isEnabled: Bool) {
+        updateController?.automaticallyChecksForUpdates = isEnabled
         refresh()
     }
 
