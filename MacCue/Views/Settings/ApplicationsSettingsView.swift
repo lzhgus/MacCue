@@ -34,7 +34,7 @@ struct ApplicationsSettingsView: View {
                         Text(app.bundleID).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Picker("Behavior", selection: Binding(
+                Picker("Behavior", selection: .deferred(
                     get: { viewModel.currentBehavior },
                     set: { viewModel.setBehaviorForCurrentApplication($0) }
                 )) {
@@ -74,7 +74,7 @@ struct ApplicationsSettingsView: View {
                     }
                     Text(SettingsFormatting.appName(for: setting.bundleID))
                     Spacer()
-                    Picker("", selection: Binding(
+                    Picker("", selection: .deferred(
                         get: { setting.behavior },
                         set: { viewModel.setBehavior($0, for: setting.bundleID) }
                     )) {

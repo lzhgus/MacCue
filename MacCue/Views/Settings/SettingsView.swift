@@ -131,3 +131,16 @@ extension CustomCommandKind {
         self == .shellScript || self == .appleScript
     }
 }
+
+extension Binding {
+    /// A binding whose writes run on the next main-queue turn. Settings controls write through
+    /// to stores and published view-model state; deferring keeps those publishes out of the
+    /// SwiftUI update that delivered the control's new value.
+    static func deferred(get: @escaping () -> Value, set: @escaping (Value) -> Void) -> Binding<Value> {
+        Binding(get: get, set: { value in
+            DispatchQueue.main.async {
+                set(value)
+            }
+        })
+    }
+}

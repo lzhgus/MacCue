@@ -74,12 +74,27 @@ final class PaletteViewModel: ObservableObject {
         PaletteCommandAction.actions(for: actionTarget)
     }
 
+    /// The "Open Accessibility Settings" row added when MacCue cannot read menus.
+    static let accessibilityPromptCommandID = "custom.accessibility"
+
+    /// Commands that work without Accessibility (custom and built-in system commands).
+    var hasCommandsBesidesAccessibilityPrompt: Bool {
+        commands.contains { $0.id != Self.accessibilityPromptCommandID }
+    }
+
+    /// Without Accessibility, a compact banner replaces the full-panel guide as soon as there is
+    /// anything else to search or show.
+    var showsAccessibilityBanner: Bool {
+        isAccessibilityMissing && emptyState != .accessibilityMissing
+    }
+
     var hasMenuCommands: Bool {
         commands.contains { $0.source == .menu }
     }
 
     var emptyState: PaletteEmptyState? {
-        if isAccessibilityMissing {
+        let isQueryEmpty = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if isAccessibilityMissing, isQueryEmpty, !hasCommandsBesidesAccessibilityPrompt {
             return .accessibilityMissing
         }
         if isTargetAppDisabled {
@@ -91,7 +106,7 @@ final class PaletteViewModel: ObservableObject {
         if isLoading {
             return .loading
         }
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !isQueryEmpty {
             return .noMatches
         }
         return .noMenus
@@ -102,6 +117,7 @@ final class PaletteViewModel: ObservableObject {
             rowCount: results.count,
             sectionCount: sections.count,
             showsBreadcrumb: !submenuPathStack.isEmpty,
+            showsAccessibilityBanner: showsAccessibilityBanner,
             showsError: lastErrorMessage != nil,
             showsEmptyState: emptyState != nil,
             actionsRowCount: isActionsMenuPresented ? availableActions.count : 0,

@@ -22,6 +22,9 @@ struct PaletteView: View {
             if !viewModel.breadcrumb.isEmpty {
                 breadcrumbBar
             }
+            if viewModel.showsAccessibilityBanner {
+                accessibilityBanner
+            }
             if let message = viewModel.lastErrorMessage {
                 errorBanner(message)
             }
@@ -128,6 +131,31 @@ struct PaletteView: View {
         .frame(height: PaletteLayout.breadcrumbHeight, alignment: .top)
     }
 
+    /// Shown instead of the full-panel guide when commands that need no permission are listed.
+    private var accessibilityBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.shield")
+                .foregroundStyle(MacCueTheme.accent)
+            Text("Accessibility needed to read app menus")
+                .font(MacCueTheme.Font.subtitle)
+                .foregroundStyle(MacCueTheme.textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button("Open Settings") {
+                onEffect(.request(.openAccessibilitySettings))
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .foregroundStyle(MacCueTheme.accentReadable)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(MacCueTheme.selectionFill.opacity(0.7), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 12)
+        .frame(height: PaletteLayout.accessibilityBannerHeight, alignment: .top)
+        .accessibilityElement(children: .combine)
+    }
+
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -214,7 +242,7 @@ struct PaletteView: View {
     }
 
     private var footerStatus: String {
-        if viewModel.isAccessibilityMissing {
+        if viewModel.emptyState == .accessibilityMissing {
             return "Accessibility required"
         }
         let name = viewModel.appName ?? "MacCue"
@@ -227,7 +255,7 @@ struct PaletteView: View {
     }
 
     private var footerHints: [(label: String, shortcut: String)] {
-        if viewModel.isAccessibilityMissing {
+        if viewModel.emptyState == .accessibilityMissing {
             return [("Open Settings", "↩")]
         }
         guard let command = viewModel.selectedCommand else {

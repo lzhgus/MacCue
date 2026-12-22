@@ -25,7 +25,7 @@ struct GeneralSettingsView: View {
             }
 
             Section("Startup") {
-                Toggle("Launch at login", isOn: Binding(
+                Toggle("Launch at login", isOn: .deferred(
                     get: { viewModel.launchAtLoginEnabled },
                     set: { viewModel.setLaunchAtLogin($0) }
                 ))
@@ -60,7 +60,7 @@ struct GeneralSettingsView: View {
             }
 
             Section {
-                Picker("When the hotkey is pressed", selection: Binding(
+                Picker("When the hotkey is pressed", selection: .deferred(
                     get: { viewModel.defaultBehavior },
                     set: { viewModel.setDefaultBehavior($0) }
                 )) {
@@ -78,7 +78,7 @@ struct GeneralSettingsView: View {
             }
 
             Section("Updates") {
-                Toggle("Automatically check for updates", isOn: Binding(
+                Toggle("Automatically check for updates", isOn: .deferred(
                     get: { viewModel.automaticallyChecksForUpdates },
                     set: { viewModel.setAutomaticallyChecksForUpdates($0) }
                 ))

@@ -43,7 +43,7 @@ struct CommandsSettingsView: View {
 
     private var builtInSection: some View {
         Section {
-            Toggle("Include built-in system commands", isOn: Binding(
+            Toggle("Include built-in system commands", isOn: .deferred(
                 get: { viewModel.enableBuiltInSystemCommands },
                 set: { viewModel.setEnableBuiltInSystemCommands($0) }
             ))
@@ -78,7 +78,7 @@ struct CommandsSettingsView: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    Toggle("", isOn: Binding(
+                    Toggle("", isOn: .deferred(
                         get: { command.isEnabled },
                         set: { viewModel.setCustomCommandEnabled(id: command.id, isEnabled: $0) }
                     ))

@@ -26,7 +26,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         window.appearance = MacCueTheme.nsAppearance(for: appearanceMode)
         super.init(window: window)
 
-        let hostingView = NSHostingView(rootView: OnboardingView(
+        let hostingController = NSHostingController(rootView: OnboardingView(
             viewModel: viewModel,
             onOpenAccessibilitySettings: onOpenAccessibilitySettings,
             onSetUpLater: { [weak self] in self?.close() },
@@ -34,9 +34,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         ))
         // The view has a fixed size; letting it also drive the window's size/min-size makes
         // AppKit re-enter layout while the full-size content view is laid out.
-        hostingView.sizingOptions = []
-        hostingView.frame = NSRect(x: 0, y: 0, width: 440, height: 420)
-        window.contentView = hostingView
+        hostingController.sizingOptions = []
+        window.contentViewController = hostingController
+        window.setContentSize(NSSize(width: 440, height: 420))
         window.delegate = self
         // Center before the window is shown (and before any layout pass).
         window.center()

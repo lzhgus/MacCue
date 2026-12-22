@@ -9,7 +9,7 @@ struct SearchHistorySettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Record usage history", isOn: Binding(
+                Toggle("Record usage history", isOn: .deferred(
                     get: { viewModel.recordUsageHistory },
                     set: { viewModel.setRecordUsageHistory($0) }
                 ))

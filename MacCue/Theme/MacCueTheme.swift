@@ -29,6 +29,14 @@ enum MacCueTheme {
     static let keycapFill = dynamic(light: .black, lightAlpha: 0.05, dark: .white, darkAlpha: 0.08)
     static let keycapBorder = dynamic(light: .black, lightAlpha: 0.09, dark: .white, darkAlpha: 0.12, highContrastBoost: 2)
 
+    /// Tint laid over the palette's blur. Light mode stays mostly opaque so a dark wallpaper
+    /// cannot turn the panel gray; dark mode lets more of the desktop through.
+    static let paletteBackdropTint = dynamic(
+        light: NSColor(hex: 0xFCFCFB), lightAlpha: 0.82,
+        dark: NSColor(hex: 0x191A1C), darkAlpha: 0.58,
+        highContrastBoost: 1.25
+    )
+
     /// 0.5pt top-lit rim for floating surfaces.
     static let edgeHighlight = LinearGradient(
         colors: [
@@ -178,7 +186,7 @@ struct PaletteVisualEffectBackground: View {
 #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             shape
-                .fill(MacCueTheme.canvas.opacity(0.35))
+                .fill(MacCueTheme.paletteBackdropTint)
                 .glassEffect(.regular, in: shape)
         } else {
             legacyMaterial(in: shape)
@@ -190,7 +198,7 @@ struct PaletteVisualEffectBackground: View {
 
     private func legacyMaterial(in shape: RoundedRectangle) -> some View {
         VisualEffectView(material: .popover)
-            .overlay(MacCueTheme.canvas.opacity(0.45))
+            .overlay(MacCueTheme.paletteBackdropTint)
             .clipShape(shape)
     }
 }

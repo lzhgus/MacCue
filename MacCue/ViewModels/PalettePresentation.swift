@@ -137,6 +137,7 @@ enum PaletteLayout {
     static let searchBarHeight: CGFloat = 56
     static let breadcrumbHeight: CGFloat = 28
     static let errorBannerHeight: CGFloat = 38
+    static let accessibilityBannerHeight: CGFloat = 38
     static let footerHeight: CGFloat = 34
     static let sectionHeaderHeight: CGFloat = 24
     static let rowSpacing: CGFloat = 2
@@ -153,6 +154,7 @@ enum PaletteLayout {
         var rowCount: Int
         var sectionCount: Int = 0
         var showsBreadcrumb = false
+        var showsAccessibilityBanner = false
         var showsError = false
         var showsEmptyState = false
         var actionsRowCount = 0
@@ -195,6 +197,7 @@ enum PaletteLayout {
     static func totalHeight(_ input: Input) -> CGFloat {
         searchBarHeight
             + (input.showsBreadcrumb ? breadcrumbHeight : 0)
+            + (input.showsAccessibilityBanner ? accessibilityBannerHeight : 0)
             + (input.showsError ? errorBannerHeight : 0)
             + listHeight(input)
             + footerHeight
@@ -202,7 +205,13 @@ enum PaletteLayout {
 
     /// Tallest the palette can get, used to place it so later growth never moves its top edge.
     static func maximumHeight(density: PaletteDensity) -> CGFloat {
-        totalHeight(Input(rowCount: maxVisibleRows(density), showsBreadcrumb: true, showsError: true, density: density))
+        totalHeight(Input(
+            rowCount: maxVisibleRows(density),
+            showsBreadcrumb: true,
+            showsAccessibilityBanner: true,
+            showsError: true,
+            density: density
+        ))
     }
 
     /// Window frame for `contentHeight`. Keeps the current top edge (`maxY`) so the search field

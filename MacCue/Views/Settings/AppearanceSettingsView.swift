@@ -6,7 +6,7 @@ struct AppearanceSettingsView: View {
     var body: some View {
         Form {
             Section("Theme") {
-                Picker("Appearance", selection: Binding(
+                Picker("Appearance", selection: .deferred(
                     get: { viewModel.appearanceMode },
                     set: { viewModel.setAppearanceMode($0) }
                 )) {
@@ -16,7 +16,7 @@ struct AppearanceSettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                Picker("Density", selection: Binding(
+                Picker("Density", selection: .deferred(
                     get: { viewModel.density },
                     set: { viewModel.setDensity($0) }
                 )) {
@@ -27,15 +27,15 @@ struct AppearanceSettingsView: View {
             }
 
             Section("Rows") {
-                Toggle("Show menu paths", isOn: Binding(
+                Toggle("Show menu paths", isOn: .deferred(
                     get: { viewModel.showMenuPaths },
                     set: { viewModel.setShowMenuPaths($0) }
                 ))
-                Toggle("Show checked status", isOn: Binding(
+                Toggle("Show checked status", isOn: .deferred(
                     get: { viewModel.showCheckedStatus },
                     set: { viewModel.setShowCheckedStatus($0) }
                 ))
-                Toggle("Show keyboard shortcuts", isOn: Binding(
+                Toggle("Show keyboard shortcuts", isOn: .deferred(
                     get: { viewModel.showKeyboardShortcuts },
                     set: { viewModel.setShowKeyboardShortcuts($0) }
                 ))

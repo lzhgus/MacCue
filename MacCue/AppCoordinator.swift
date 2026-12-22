@@ -194,8 +194,12 @@ final class AppCoordinator {
         activeScan = nil
 
         guard accessibilityPermissionService.isTrusted else {
+            // Menus need Accessibility; custom and built-in system commands do not, so they stay
+            // searchable and runnable. The front app only scopes app-specific custom commands.
             setCurrentTarget(nil, menuItems: [])
-            present([accessibilityCommand()], application: nil, generation: generation) { viewModel in
+            let appScope = frontmostAppMonitor.frontmostApplication()?.bundleIdentifier
+            let commands = buildCommands(menuItems: [], appScope: appScope) + [accessibilityCommand()]
+            present(commands, application: nil, generation: generation) { viewModel in
                 viewModel.isAccessibilityMissing = true
             }
             return
@@ -625,7 +629,7 @@ final class AppCoordinator {
         )
 
         return Command(
-            id: "custom.accessibility",
+            id: PaletteViewModel.accessibilityPromptCommandID,
             source: .custom,
             appScope: nil,
             title: command.title,

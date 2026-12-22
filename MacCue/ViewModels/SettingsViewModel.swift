@@ -282,34 +282,55 @@ final class SettingsViewModel: ObservableObject {
 
     // MARK: Palette appearance & search
 
+    // Preference setters write one store value and publish one property. A full `refresh()`
+    // would republish every field, and controls re-sending an unchanged value must be a no-op.
+
     func setAppearanceMode(_ mode: PaletteAppearanceMode) {
+        guard mode != appearanceMode else {
+            return
+        }
         paletteSettingsStore.setAppearanceMode(mode)
-        refresh()
+        appearanceMode = mode
     }
 
-    func setDensity(_ density: PaletteDensity) {
-        paletteSettingsStore.setDensity(density)
-        refresh()
+    func setDensity(_ newDensity: PaletteDensity) {
+        guard newDensity != density else {
+            return
+        }
+        paletteSettingsStore.setDensity(newDensity)
+        density = newDensity
     }
 
     func setShowMenuPaths(_ isEnabled: Bool) {
+        guard isEnabled != showMenuPaths else {
+            return
+        }
         paletteSettingsStore.setShowMenuPaths(isEnabled)
-        refresh()
+        showMenuPaths = isEnabled
     }
 
     func setShowKeyboardShortcuts(_ isEnabled: Bool) {
+        guard isEnabled != showKeyboardShortcuts else {
+            return
+        }
         paletteSettingsStore.setShowKeyboardShortcuts(isEnabled)
-        refresh()
+        showKeyboardShortcuts = isEnabled
     }
 
     func setEnableBuiltInSystemCommands(_ isEnabled: Bool) {
+        guard isEnabled != enableBuiltInSystemCommands else {
+            return
+        }
         paletteSettingsStore.setEnableBuiltInSystemCommands(isEnabled)
-        refresh()
+        enableBuiltInSystemCommands = isEnabled
     }
 
     func setRecordUsageHistory(_ isEnabled: Bool) {
+        guard isEnabled != recordUsageHistory else {
+            return
+        }
         paletteSettingsStore.setRecordUsageHistory(isEnabled)
-        refresh()
+        recordUsageHistory = isEnabled
     }
 
     // MARK: Launch at login & accessibility
@@ -467,13 +488,19 @@ final class SettingsViewModel: ObservableObject {
     }
 
     func setShowCheckedStatus(_ isEnabled: Bool) {
+        guard isEnabled != showCheckedStatus else {
+            return
+        }
         paletteSettingsStore.setShowCheckedStatus(isEnabled)
-        refresh()
+        showCheckedStatus = isEnabled
     }
 
     func setCommandShortcutOpensSettings(_ isEnabled: Bool) {
+        guard isEnabled != commandShortcutOpensSettings else {
+            return
+        }
         paletteSettingsStore.setCommandShortcutOpensSettings(isEnabled)
-        refresh()
+        commandShortcutOpensSettings = isEnabled
     }
 
     func checkForUpdates() {

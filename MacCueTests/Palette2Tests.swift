@@ -192,7 +192,7 @@ final class PaletteLayoutTests: XCTestCase {
         XCTAssertLessThan(height(7, .comfortable), height(8, .comfortable))
         XCTAssertEqual(height(11, .compact), height(40, .compact))
         XCTAssertLessThan(height(10, .compact), height(11, .compact))
-        XCTAssertEqual(height(40, .comfortable), PaletteLayout.maximumHeight(density: .comfortable) - PaletteLayout.breadcrumbHeight - PaletteLayout.errorBannerHeight)
+        XCTAssertEqual(height(40, .comfortable), PaletteLayout.maximumHeight(density: .comfortable) - PaletteLayout.breadcrumbHeight - PaletteLayout.accessibilityBannerHeight - PaletteLayout.errorBannerHeight)
     }
 
     func testEmptyStateAndActionsPanelHaveMinimumHeights() {
