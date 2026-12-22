@@ -1,17 +1,31 @@
 import Foundation
 
 struct CommandIndex {
+    /// - Parameters:
+    ///   - includeSubmenus: Also emit `.submenu` commands for menus that have children, in menu order,
+    ///     so the palette can drill into them.
+    ///   - includeBuiltInSystemCommands: Append `BuiltInSystemCommandProvider` actions.
     func commands(
         from menuItems: [ScannedMenuItem],
         customCommands: [CustomCommand] = [],
         appScope: String?,
         menuBlacklistRules: [MenuBlacklistRule] = [],
         menuCommandAliasRules: [MenuCommandAliasRule] = [],
+        includeSubmenus: Bool = false,
+        includeBuiltInSystemCommands: Bool = false,
         rankSignalsForCommandID: (String) -> CommandRankSignals = { _ in CommandRankSignals() }
     ) -> [Command] {
+        let signposter = PerformanceSignposts.signposter
+        let state = signposter.beginInterval("CommandIndexBuild", id: signposter.makeSignpostID())
+        defer { signposter.endInterval("CommandIndexBuild", state) }
+
         let menuCommands = flatten(menuItems)
             .filter { item in
-                item.menuPath.count > 1 && !item.title.isEmpty && item.children.isEmpty
+                guard item.menuPath.count > 1, !item.title.isEmpty else {
+                    return false
+                }
+
+                return item.children.isEmpty || includeSubmenus
             }
             .filter { item in
                 !isSystemAppleMenuItem(item)
@@ -22,7 +36,9 @@ struct CommandIndex {
                 }
             }
             .map { item in
-                let commandID = "menu:\(appScope ?? "global"):\(item.menuPath.joined(separator: "/"))"
+                let isSubmenu = !item.children.isEmpty
+                let pathKey = item.menuPath.joined(separator: "/")
+                let commandID = isSubmenu ? "submenu:\(appScope ?? "global"):\(pathKey)" : "menu:\(appScope ?? "global"):\(pathKey)"
                 return Command(
                     id: commandID,
                     source: .menu,
@@ -30,13 +46,13 @@ struct CommandIndex {
                     title: item.title,
                     subtitle: item.menuPath.dropLast().joined(separator: " › "),
                     menuPath: item.menuPath,
-                    shortcut: item.shortcut,
+                    shortcut: isSubmenu ? nil : item.shortcut,
                     aliases: aliases(for: item.menuPath, appScope: appScope, rules: menuCommandAliasRules),
                     searchTokens: item.menuPath,
                     isEnabled: item.isEnabled,
                     isChecked: item.isChecked,
                     rankSignals: rankSignalsForCommandID(commandID),
-                    action: .menu(path: item.menuPath)
+                    action: isSubmenu ? .submenu(path: item.menuPath) : .menu(path: item.menuPath)
                 )
             }
 
@@ -63,7 +79,11 @@ struct CommandIndex {
                 )
             }
 
-        return menuCommands + customCommandModels
+        let builtInCommands = includeBuiltInSystemCommands
+            ? BuiltInSystemCommandProvider().commands(rankSignalsForCommandID: rankSignalsForCommandID)
+            : []
+
+        return menuCommands + customCommandModels + builtInCommands
     }
 
     private func flatten(_ items: [ScannedMenuItem]) -> [ScannedMenuItem] {

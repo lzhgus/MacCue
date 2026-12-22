@@ -3,6 +3,7 @@ import Foundation
 final class CustomCommandStore {
     private let defaults: UserDefaults
     private let storageKey: String
+    private let cache = DecodedDefaultsCache()
 
     init(defaults: UserDefaults = .standard, storageKey: String = "customCommands") {
         self.defaults = defaults
@@ -10,13 +11,7 @@ final class CustomCommandStore {
     }
 
     var customCommands: [CustomCommand] {
-        guard let data = defaults.data(forKey: storageKey),
-              let commands = try? JSONDecoder().decode([CustomCommand].self, from: data)
-        else {
-            return []
-        }
-
-        return commands
+        cache.value([CustomCommand].self, forKey: storageKey, in: defaults) ?? []
     }
 
     func save(_ command: CustomCommand) {
@@ -35,14 +30,14 @@ final class CustomCommandStore {
     }
 
     func removeAll() {
-        defaults.removeObject(forKey: storageKey)
+        cache.remove(forKey: storageKey, in: defaults)
+    }
+
+    func replaceAll(_ commands: [CustomCommand]) {
+        persist(commands)
     }
 
     private func persist(_ commands: [CustomCommand]) {
-        guard let data = try? JSONEncoder().encode(commands) else {
-            return
-        }
-
-        defaults.set(data, forKey: storageKey)
+        cache.set(commands, forKey: storageKey, in: defaults)
     }
 }

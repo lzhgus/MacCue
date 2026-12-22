@@ -83,4 +83,56 @@ final class CommandExecutorTests: XCTestCase {
             XCTAssertEqual(error as? CommandExecutionError, .processFailed(.shellScript, status: 2))
         }
     }
+
+    func testExecuteAsyncRunsProcessOffTheMainThread() async throws {
+        let ranOnMain = LockedFlag()
+        let executor = CommandExecutor(
+            processRunner: { _ in
+                ranOnMain.set(Thread.isMainThread)
+                return 0
+            },
+            openURL: { _ in }
+        )
+
+        try await executor.executeAsync(customCommand: CustomCommand(title: "Build", kind: .shellScript, payload: "true"))
+
+        XCTAssertEqual(ranOnMain.value, false)
+    }
+
+    func testExecuteAsyncPropagatesProcessFailure() async {
+        let executor = CommandExecutor(processRunner: { _ in 3 }, openURL: { _ in })
+
+        do {
+            try await executor.executeAsync(customCommand: CustomCommand(title: "Fail", kind: .appleScript, payload: "error"))
+            XCTFail("Expected failure")
+        } catch {
+            XCTAssertEqual(error as? CommandExecutionError, .processFailed(.appleScript, status: 3))
+            XCTAssertEqual(error.localizedDescription, "The appleScript command exited with status 3.")
+        }
+    }
+
+    func testExecuteAsyncOpensURLsOnMainThread() async throws {
+        let openedOnMain = LockedFlag()
+        let executor = CommandExecutor(
+            processRunner: { _ in XCTFail("Should not spawn a process"); return 0 },
+            openURL: { _ in openedOnMain.set(Thread.isMainThread) }
+        )
+
+        try await executor.executeAsync(customCommand: CustomCommand(title: "Site", kind: .open, payload: "https://example.com"))
+
+        XCTAssertEqual(openedOnMain.value, true)
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Bool?
+
+    var value: Bool? {
+        lock.withLock { stored }
+    }
+
+    func set(_ newValue: Bool) {
+        lock.withLock { stored = newValue }
+    }
 }

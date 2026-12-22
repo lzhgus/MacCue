@@ -1,6 +1,8 @@
 # MacCue
 
-> **Cue every command on your Mac.**
+> **Every Mac app deserves a command palette.**
+>
+> Cue every command on your Mac.
 
 MacCue is a fast, native macOS command palette that brings keyboard-driven access to the real menu bar commands of any application — plus your personal scripts, aliases, and workflows — from a single global hotkey.
 
@@ -20,7 +22,8 @@ Download the latest signed and notarized build from GitHub Releases:
 
 Download the `.dmg`, drag MacCue to your Applications folder, and launch it. A
 palette icon appears in your menu bar; press the global hotkey in any app to
-summon the palette and search that app's menu commands.
+summon the palette and search that app's menu commands. A short welcome window
+walks you through the Accessibility permission on first launch.
 
 Updates are delivered automatically via [Sparkle](https://sparkle-project.org)
 (appcast served from this repo's `gh-pages` branch).
@@ -31,23 +34,39 @@ Updates are delivered automatically via [Sparkle](https://sparkle-project.org)
 
 ## Features
 
-- **Universal Menu Palette** — Press one shortcut in any app to instantly search its actual menu bar items (including nested submenus).
-- **Powerful Fuzzy Search** — Matches command titles, menu paths, keyboard shortcuts, aliases, and romanized text. Results are ranked by usage history, favorites, and relevance.
-- **Learns Your Habits** — Frequently used commands rise to the top. Favorites can be pinned for even faster access.
-- **Per-App Rules** — Enable or disable MacCue for specific applications. Supports a smart routing mode that forwards the hotkey when the front app already uses it.
-- **Menu Filtering** — Hide noisy commands (Help, Services, Window, etc.) with flexible blacklist rules.
-- **Custom Commands** — Add your own actions scoped to any app or globally:
-  - Shell scripts (`zsh`)
-  - AppleScript (inline or `.scpt` files)
-  - Open files, folders, apps, or URLs
-  - Run macOS Shortcuts
-- **First-Class Keyboard Navigation** — Arrow keys, Return to execute, Tab to enter submenus, ⌘W / Esc to dismiss, Ctrl+N/P support.
-- **Privacy-Focused** — Everything runs locally. Menu contents and command history never leave your Mac.
-- **Native Experience** — Floating rounded palette, smooth animations, proper dark mode, menu bar icon, and Sparkle-powered automatic updates.
+- **A palette for every app** — One global hotkey opens a palette over the app you're using and lists its real menu bar commands, including nested submenus. The palette never steals focus from the app, so its menus stay live.
+- **Fast, forgiving search** — Fuzzy matching on titles, menu paths, shortcuts, aliases and Pinyin, with the matched characters highlighted. Usage history and favorites lift the commands you actually use.
+- **Favorites and Recent** — Before you type, the palette shows your favorites, recently used commands and everything with a keyboard shortcut.
+- **Submenus** — Tab drills into a submenu with a breadcrumb; ⇧Tab or Esc goes back.
+- **Actions panel (⌘K)** — From the footer button, a right-click or ⌘K:
+  - Menu commands: Run, Add/Remove Favorite (⌘⇧F), Set Alias…, Copy Menu Path, Hide in *App*, Open MacCue Settings… (⌘,).
+  - Custom commands: Run, Favorite, Edit, Duplicate, Delete.
+- **Custom commands** — Shell scripts (`zsh`), AppleScript, open files/apps/URLs, or run Shortcuts, globally or for one app. Scripts ask before running.
+- **Built-in system commands (optional)** — Toggle Dark Mode, show hidden files, Lock Screen, Sleep Display, Empty Trash, and System Settings panes.
+- **Per-app behavior** — Enabled, Disabled, or *Smart Routing*: when the front app already uses the hotkey in its own menus (e.g. ⇧⌘P in VS Code), the app keeps it.
+- **Menu filter** — Hide noisy items or whole submenus per app, from Settings or right in the palette.
+- **Native look** — The Graphite & Vermilion theme in light, dark and Increased Contrast, with Comfortable/Compact density. The palette follows Reduce Transparency and Reduce Motion.
+- **Settings you can move** — Export and import all rules, custom commands and preferences as JSON (merge or replace).
+- **Private by design** — Everything runs locally. Menu contents and usage history never leave your Mac. History recording can be turned off.
+- **Launch at login and automatic updates** via `SMAppService` and [Sparkle](https://sparkle-project.org).
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| ↑ ↓ / ⌃N ⌃P | Move selection |
+| Page Up / Page Down | Move by page |
+| ↩ | Run (or enter a submenu) |
+| ⇥ / ⇧⇥ | Enter / leave submenu |
+| ⌘K | Actions for the selected command |
+| ⌘⇧F | Toggle favorite |
+| ⌘, | Open Settings |
+| Esc / ⌘W | Close actions, leave submenu, then close the palette |
+| The app's own shortcut (e.g. ⌘⇧N) | Run that menu command directly |
 
 ## Default Hotkey
 
-The default global hotkey is **⌘⇧P** (Cmd+Shift+P). Customize it in Settings → General.
+The default global hotkey is **⇧⌘P** (Shift+Cmd+P). Change it in Settings → General, which also warns when the current app uses the same shortcut.
 
 ## Build from Source
 
@@ -68,17 +87,33 @@ Or open the generated `MacCue.xcodeproj` in Xcode and press Cmd+R.
 
 ## Architecture
 
-MacCue is a single-target SwiftUI + AppKit app (`MacCue/`):
+MacCue is a single-target SwiftUI + AppKit app (`MacCue/`), generated by XcodeGen from `project.yml`:
 
-- `AppCoordinator.swift` — lifecycle, status item, palette presentation, command execution
-- `AppDelegate.swift` — Sparkle updater controller
-- `Views/SettingsView.swift` — the settings window (general, app rules, menu filter, commands, history)
-- `Views/PaletteWindowController.swift` — the floating palette window
-- `ViewModels/SettingsViewModel.swift` — settings state
-- `Services/` — `HotKeyManager`, `FrontmostAppMonitor`, `MenuScanner`, `CommandIndex`, `CommandExecutor`, `MenuCommandPerformer`, `MenuCache`, `CommandHistoryStore`, `CustomCommandStore`, `RulesStore`, `PaletteSettingsStore`, `AccessibilityPermissionService`
-- `Models/` — `Command`, `ScannedMenuItem`, `CustomCommand`, rule types
+- `AppCoordinator.swift` — lifecycle, status item, palette presentation, palette requests (favorite, alias, hide…), command execution, live appearance.
+- `Controllers/`
+  - `PaletteWindowController` — the non-activating floating panel. It owns the single keyboard route (a local key monitor → `PaletteKeyboardAction` → `PaletteViewModel.handle`) and top-anchored resizing.
+  - `SettingsWindowController`, `OnboardingWindowController`.
+- `ViewModels/`
+  - `PaletteViewModel` — results, grouping, submenus, hover vs. keyboard selection, and the ⌘K actions/alias editor state machine.
+  - `PalettePresentation` — actions, requests/effects, empty states, and the shared layout math used by both the view and the window.
+  - `SettingsViewModel`, `OnboardingViewModel`.
+- `Views/` — `PaletteView` + `PaletteCommandList`, `OnboardingView`, and `Settings/` (General, Appearance, Applications, Commands, Search & History, About).
+- `Theme/MacCueTheme.swift` — dynamic color tokens, type scale, palette material and keycaps.
+- `Services/`
+  - Menus: `MenuScanner` (batched, time-boxed AX reads), `MenuCache` (stale-while-revalidate, LRU), `MenuCommandPerformer` (press → re-resolve → synthetic-shortcut fallback).
+  - Search: `CommandIndex`, `CommandSearch`, `CommandExecutor`.
+  - Stores: `RulesStore`, `CustomCommandStore`, `CommandHistoryStore`, `PaletteSettingsStore`, `SettingsBackupService`.
+  - System: `HotKeyManager`, `HotKeyConflictDetector`, `LaunchAtLoginService`, `AccessibilityPermissionService`, `BuiltInSystemCommandProvider`, `PaletteRequestHandler`.
+- `Models/` — `Command`, `CustomCommand`, rule types.
 
-The project is generated by XcodeGen from `project.yml`.
+App icons are rendered from `MacCue/Resources/IconSources/*.svg` with `swift scripts/render-icons.swift`.
+
+Run the tests with:
+
+```bash
+xcodegen generate
+xcodebuild test -project MacCue.xcodeproj -scheme MacCue -destination 'platform=macOS'
+```
 
 ### Dependencies (Swift Package Manager)
 

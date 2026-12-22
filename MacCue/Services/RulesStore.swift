@@ -9,8 +9,8 @@ struct RulesStore {
     }
 
     private let defaults: UserDefaults
-    private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
+    /// Reference type, so copies of this struct share one cache.
+    private let cache = DecodedDefaultsCache()
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -53,6 +53,11 @@ struct RulesStore {
         } else {
             behaviors[bundleID] = behavior
         }
+        save(behaviors, key: Keys.appBehaviors)
+    }
+
+    func setAppBehaviorSettings(_ settings: [AppBehaviorSetting]) {
+        let behaviors = Dictionary(settings.map { ($0.bundleID, $0.behavior) }, uniquingKeysWith: { _, last in last })
         save(behaviors, key: Keys.appBehaviors)
     }
 
@@ -102,19 +107,11 @@ struct RulesStore {
     }
 
     private func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
-        guard let data = defaults.data(forKey: key) else {
-            return nil
-        }
-
-        return try? decoder.decode(type, from: data)
+        cache.value(type, forKey: key, in: defaults)
     }
 
     private func save<T: Encodable>(_ value: T, key: String) {
-        guard let data = try? encoder.encode(value) else {
-            return
-        }
-
-        defaults.set(data, forKey: key)
+        cache.set(value, forKey: key, in: defaults)
     }
 
     private func normalizeAliases(_ aliases: [String]) -> [String] {

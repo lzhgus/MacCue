@@ -7,12 +7,24 @@ enum CommandExecutionError: Error, Equatable {
     case processFailed(CustomCommandKind, status: Int32)
 }
 
+extension CommandExecutionError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .invalidOpenPayload(let payload):
+            return "“\(payload)” is not a valid path or URL."
+        case .processFailed(let kind, let status):
+            return "The \(kind.rawValue) command exited with status \(status)."
+        }
+    }
+}
+
 struct CommandProcessRequest: Equatable {
     let executablePath: String
     let arguments: [String]
 }
 
-final class CommandExecutor {
+/// Immutable after init, so it can hop to a background queue for `executeAsync`.
+final class CommandExecutor: @unchecked Sendable {
     typealias ProcessRunner = (CommandProcessRequest) throws -> Int32
     typealias URLOpener = (URL) -> Void
 
@@ -27,13 +39,54 @@ final class CommandExecutor {
         self.openURL = openURL
     }
 
+    /// Presses a menu item. Safe to call off the main thread.
     @discardableResult
-    func execute(menuItem: ScannedMenuItem) -> Bool {
+    func execute(menuItem: ScannedMenuItem, messagingTimeout: Float = 1) -> Bool {
         guard let element = menuItem.element else {
             return false
         }
 
-        return AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+        AXUIElementSetMessagingTimeout(element, messagingTimeout)
+        return Self.pressSucceeded(AXUIElementPerformAction(element, kAXPressAction as CFString))
+    }
+
+    /// `.cannotComplete` means the target did not answer in time, which is what happens when the
+    /// item opens a modal dialog. The press was delivered, so retrying would run the action twice.
+    static func pressSucceeded(_ result: AXError) -> Bool {
+        result == .success || result == .cannotComplete
+    }
+
+    /// Runs a custom command without blocking the caller: process-backed kinds wait for exit on a
+    /// background queue; URL opening stays on the main actor.
+    func executeAsync(customCommand: CustomCommand) async throws {
+        if opensURLDirectly(customCommand) {
+            try await MainActor.run {
+                try execute(customCommand: customCommand)
+            }
+            return
+        }
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try self.execute(customCommand: customCommand)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func opensURLDirectly(_ command: CustomCommand) -> Bool {
+        switch command.kind {
+        case .open:
+            return true
+        case .shortcut:
+            return URL(string: command.payload)?.scheme != nil
+        case .shellScript, .appleScript:
+            return false
+        }
     }
 
     func execute(customCommand: CustomCommand) throws {
