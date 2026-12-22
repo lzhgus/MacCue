@@ -6,16 +6,16 @@
     <description>Free, open-source command palette for macOS</description>
     <language>en</language>
     <item>
-      <title>Version 1.1.0</title>
-      <pubDate>Wed, 01 Jul 2026 06:31:32 +0000</pubDate>
-      <sparkle:version>2</sparkle:version>
-      <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
+      <title>Version 2.0.0</title>
+      <pubDate>Tue, 22 Dec 2026 08:17:46 +0000</pubDate>
+      <sparkle:version>3</sparkle:version>
+      <sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/lzhgus/MacCue/releases/download/v1.1.0/MacCue-1.1.0.dmg"
+        url="https://github.com/lzhgus/MacCue/releases/download/v2.0.0/MacCue-2.0.0.dmg"
         type="application/octet-stream"
-        sparkle:edSignature="bAlABb2uzVBTJXI1PRgSsSeOcLUXiGEUGpQOnTAzha8eVMl7CGsz5FzGctKs6rnCuWyZA3FJyAKS1W8ZesH0Dg=="
-        length="4238817"
+        sparkle:edSignature="FCIV26JWEndrDgAbS0j1I/I/IAvAkj0PaF1fd2iqt9bQlVbxQxO48ezjNiH8Mv3ynizMsVLUNs7QuKZgj5uIAA=="
+        length="3536059"
       />
     </item>
   </channel>
