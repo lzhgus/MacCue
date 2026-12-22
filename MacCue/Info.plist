@@ -35,6 +35,8 @@
 	</array>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>MacCue uses Apple Events when you run AppleScript custom commands or optional built-in system actions.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 MacCue. All rights reserved.</string>
 	<key>NSPrincipalClass</key>
