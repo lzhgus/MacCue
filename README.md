@@ -1,14 +1,21 @@
-# MacCue
+<p align="center">
+  <img src=".github/assets/icon.png" alt="MacCue" width="112">
+</p>
+<h1 align="center">MacCue</h1>
+<p align="center"><strong>Every Mac app deserves a command palette.</strong></p>
+<p align="center">
+  <a href="https://github.com/lzhgus/MacCue/releases/latest">Download</a> ·
+  <a href="https://github.com/lzhgus/MacCue/releases">Releases</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#keyboard">Keyboard</a>
+</p>
+<p align="center">
+  <img src=".github/assets/hero.gif" width="720" alt="MacCue 2.0 searching Finder for tab and opening Actions in dark and light modes">
+</p>
 
-> **Every Mac app deserves a command palette.**
->
-> Cue every command on your Mac.
+Press **⇧⌘P** in Finder, type **tab**, then press **Return** to open a new tab. Press **⌘K** on a result to give it an alias, save it as a favorite or copy its menu path.
 
-MacCue is a fast, native macOS command palette that brings keyboard-driven access to the real menu bar commands of any application — plus your personal scripts, aliases, and workflows — from a single global hotkey.
-
-Inspired by the menu-command workflow of Paletro, MacCue is built as a clean-room native implementation using public macOS Accessibility APIs, Swift, and modern AppKit + SwiftUI.
-
-**Free and open source.**
+MacCue 2.0 brings the same workflow to Mac apps that expose their menus through Accessibility. Inspired by Paletro, it is a clean-room implementation in Swift, AppKit and SwiftUI. **Free forever under the MIT license.**
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue)
 ![Swift 5.9](https://img.shields.io/badge/Swift-5.9-orange)
@@ -28,20 +35,25 @@ walks you through the Accessibility permission on first launch.
 Updates are delivered automatically via [Sparkle](https://sparkle-project.org)
 (appcast served from this repo's `gh-pages` branch).
 
-> **Accessibility permission required:** MacCue reads menu bar contents via
-> macOS Accessibility APIs. On first launch, grant Accessibility permission in
-> System Settings → Privacy & Security.
+> [!IMPORTANT]
+> MacCue needs **Accessibility** to read and run menu commands. Enable MacCue in **System Settings → Privacy & Security → Accessibility**. On macOS 27.3 or later, you may see **System & App Protection Override**. [Review Apple’s permission guide](https://support.apple.com/en-us/149699) and grant access only to a build you trust. Check that **MacCue → Settings → General** shows **Granted**.
+
+## Graphite & Vermilion
+
+| Dark · Finder commands | Light · ⌘K Actions |
+| --- | --- |
+| ![Matched characters, menu paths and shortcuts](.github/assets/palette-commands.png) | ![Run, favorite, set an alias, copy the path or hide a command](.github/assets/palette-actions.png) |
 
 ## Features
 
-- **A palette for every app** — One global hotkey opens a palette over the app you're using and lists its real menu bar commands, including nested submenus. The palette never steals focus from the app, so its menus stay live.
+- **A palette for every app** — One global hotkey opens a palette over the app you're using and lists its real menu bar commands, including nested submenus. The non-activating panel keeps the app’s menus live. MacCue scans menus asynchronously in batches and refreshes cached results in the background.
 - **Fast, forgiving search** — Fuzzy matching on titles, menu paths, shortcuts, aliases and Pinyin, with the matched characters highlighted. Usage history and favorites lift the commands you actually use.
 - **Favorites and Recent** — Before you type, the palette shows your favorites, recently used commands and everything with a keyboard shortcut.
 - **Submenus** — Tab drills into a submenu with a breadcrumb; ⇧Tab or Esc goes back.
 - **Actions panel (⌘K)** — From the footer button, a right-click or ⌘K:
   - Menu commands: Run, Add/Remove Favorite (⌘⇧F), Set Alias…, Copy Menu Path, Hide in *App*, Open MacCue Settings… (⌘,).
   - Custom commands: Run, Favorite, Edit, Duplicate, Delete.
-- **Custom commands** — Shell scripts (`zsh`), AppleScript, open files/apps/URLs, or run Shortcuts, globally or for one app. Scripts ask before running.
+- **Custom commands** — Multiline shell scripts (`zsh`), AppleScript, open files/apps/URLs, or run Shortcuts, globally or for one app. Scripts ask before running.
 - **Built-in system commands (optional)** — Toggle Dark Mode, show hidden files, Lock Screen, Sleep Display, Empty Trash, and System Settings panes.
 - **Per-app behavior** — Enabled, Disabled, or *Smart Routing*: when the front app already uses the hotkey in its own menus (e.g. ⇧⌘P in VS Code), the app keeps it.
 - **Menu filter** — Hide noisy items or whole submenus per app, from Settings or right in the palette.
@@ -134,3 +146,7 @@ issue first to discuss what you'd like to change.
 ## License
 
 [MIT](LICENSE) — free for personal and commercial use.
+
+---
+
+More Mac apps by the author · [Capso](https://github.com/lzhgus/Capso) · [Daydreamer](https://github.com/lzhgus/Daydreamer) · [MacQuit](https://www.awesomemacapp.com/app/macquit)
