@@ -1,37 +1,9 @@
 import SwiftUI
 
-struct CommandEditorDraft: Identifiable, Equatable {
-    /// `nil` for a new command.
-    var id: String?
-    var title = ""
-    var kind: CustomCommandKind = .shellScript
-    var payload = ""
-    var aliases = ""
-    var usesCurrentApplication = false
-    var isEnabled = true
-
-    init() {}
-
-    init(command: CustomCommand) {
-        id = command.id
-        title = command.title
-        kind = command.kind
-        payload = command.payload
-        aliases = command.aliases.joined(separator: ", ")
-        usesCurrentApplication = command.appScope != nil
-        isEnabled = command.isEnabled
-    }
-
-    var isValid: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-}
-
 struct CommandEditorSheet: View {
     @State var draft: CommandEditorDraft
-    let canScopeToCurrentApp: Bool
-    let currentAppName: String?
+    /// Bundle ID of the app Settings was opened for, if any.
+    let currentBundleID: String?
     let onSave: (CommandEditorDraft) -> Void
     let onCancel: () -> Void
 
@@ -58,8 +30,8 @@ struct CommandEditorSheet: View {
                     TextField(draft.kind == .open ? "Target" : "Shortcut", text: $draft.payload, prompt: Text(draft.kind.payloadPlaceholder))
                 }
                 TextField("Aliases", text: $draft.aliases, prompt: Text("comma, separated"))
-                Toggle("Only in \(currentAppName ?? "the current app")", isOn: $draft.usesCurrentApplication)
-                    .disabled(!canScopeToCurrentApp && !draft.usesCurrentApplication)
+                Toggle(scopeLabel, isOn: $draft.usesCurrentApplication)
+                    .disabled(draft.scopeBundleID(currentBundleID: currentBundleID) == nil && !draft.usesCurrentApplication)
                 Toggle("Enabled", isOn: $draft.isEnabled)
             }
             .formStyle(.grouped)
@@ -70,10 +42,17 @@ struct CommandEditorSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button(draft.id == nil ? "Add" : "Save") { onSave(draft) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!draft.isValid)
+                    .disabled(!draft.isValid || !draft.canSave(currentBundleID: currentBundleID))
             }
             .padding()
         }
         .frame(width: 480)
+    }
+
+    private var scopeLabel: String {
+        guard let bundleID = draft.scopeBundleID(currentBundleID: currentBundleID) else {
+            return "Only in the current app"
+        }
+        return "Only in \(SettingsFormatting.appName(for: bundleID))"
     }
 }

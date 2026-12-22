@@ -7,6 +7,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     init(
         viewModel: OnboardingViewModel,
+        appearanceMode: PaletteAppearanceMode = .system,
         onOpenAccessibilitySettings: @escaping () -> Void,
         onTryMacCue: @escaping () -> Void
     ) {
@@ -22,15 +23,22 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        window.appearance = MacCueTheme.nsAppearance(for: appearanceMode)
         super.init(window: window)
 
-        window.contentView = NSHostingView(rootView: OnboardingView(
+        let hostingView = NSHostingView(rootView: OnboardingView(
             viewModel: viewModel,
             onOpenAccessibilitySettings: onOpenAccessibilitySettings,
             onSetUpLater: { [weak self] in self?.close() },
             onTryMacCue: onTryMacCue
         ))
+        // The view has a fixed size; letting it also drive the window's size/min-size makes
+        // AppKit re-enter layout while the full-size content view is laid out.
+        hostingView.sizingOptions = []
+        hostingView.frame = NSRect(x: 0, y: 0, width: 440, height: 420)
+        window.contentView = hostingView
         window.delegate = self
+        // Center before the window is shown (and before any layout pass).
         window.center()
 
         // Returning from System Settings re-activates MacCue: check right away instead of
@@ -58,6 +66,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
         viewModel.startPolling()
     }
 

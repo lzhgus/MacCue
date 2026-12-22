@@ -161,6 +161,24 @@ final class AppCoordinator {
         NSApp.terminate(nil)
     }
 
+    // MARK: - External entry points
+
+    /// App menu "Open Palette" and `maccue://palette`.
+    func openPaletteFromExternalTrigger() {
+        showPalette(trigger: .statusMenu)
+    }
+
+    func handleURL(_ url: URL) {
+        switch MacCueURLRoute(url: url) {
+        case .palette:
+            openPaletteFromExternalTrigger()
+        case .settings(let tab):
+            showSettings(tab: tab)
+        case nil:
+            Self.logger.error("Ignoring unsupported URL \(url.absoluteString, privacy: .public)")
+        }
+    }
+
     // MARK: - Palette
 
     /// Never scans synchronously: shows cached commands (fresh or stale) or a loading palette
@@ -467,7 +485,7 @@ final class AppCoordinator {
 
     // MARK: - Settings
 
-    private func showSettings(tab: SettingsTab = .general, editingCustomCommandID: String? = nil) {
+    func showSettings(tab: SettingsTab = .general, editingCustomCommandID: String? = nil) {
         let targetApplication = frontmostAppMonitor.frontmostApplication()
         let cachedMenuItems = targetApplication.flatMap { menuCache.lookup(MenuCacheKey(application: $0)).items }
         let context = currentApplicationContext(for: targetApplication)
@@ -528,14 +546,24 @@ final class AppCoordinator {
     }
 
     private func observeAppearance() {
+        // Applied synchronously first so windows created during launch (onboarding) already match.
+        applyAppearance(paletteSettingsStore.appearanceMode)
         appearanceSubscription = paletteSettingsStore.$appearanceMode
+            .dropFirst()
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] mode in
-                self?.paletteWindowController.applyAppearance(mode)
-                SettingsWindowController.shared.applyAppearance(mode)
-                self?.onboardingWindowController?.applyAppearance(mode)
+                self?.applyAppearance(mode)
             }
+    }
+
+    /// The app-wide appearance also covers alerts, open/save panels and windows created later;
+    /// each controller remembers the mode for windows it has yet to create.
+    private func applyAppearance(_ mode: PaletteAppearanceMode) {
+        NSApp.appearance = MacCueTheme.nsAppearance(for: mode)
+        paletteWindowController.applyAppearance(mode)
+        SettingsWindowController.shared.applyAppearance(mode)
+        onboardingWindowController?.applyAppearance(mode)
     }
 
     private func showFirstLaunchOnboardingIfNeeded() {
@@ -561,6 +589,7 @@ final class AppCoordinator {
         )
         let controller = OnboardingWindowController(
             viewModel: viewModel,
+            appearanceMode: paletteSettingsStore.appearanceMode,
             onOpenAccessibilitySettings: { [weak self] in
                 self?.handlePaletteRequest(.openAccessibilitySettings)
             },
@@ -569,7 +598,6 @@ final class AppCoordinator {
                 self?.showPalette(trigger: .statusMenu)
             }
         )
-        controller.applyAppearance(paletteSettingsStore.appearanceMode)
         onboardingWindowController = controller
         NSApp.activate(ignoringOtherApps: true)
         controller.showWindow(nil)

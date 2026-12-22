@@ -1,7 +1,7 @@
 import AppKit
 import Sparkle
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegate {
     static let isRunningTests: Bool = {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }()
@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var updaterController = SPUStandardUpdaterController(
         startingUpdater: !Self.isRunningTests,
         updaterDelegate: nil,
-        userDriverDelegate: nil
+        userDriverDelegate: self
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -22,6 +22,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         coordinator = nil
+    }
+
+    // MARK: Entry points (app menu, URL scheme)
+
+    func openSettings() {
+        coordinator?.showSettings()
+    }
+
+    func openPalette() {
+        coordinator?.openPaletteFromExternalTrigger()
+    }
+
+    /// `maccue://palette`, `maccue://settings?tab=…`
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            coordinator?.handleURL(url)
+        }
+    }
+
+    // MARK: SPUStandardUserDriverDelegate
+
+    /// A menu bar app has no Dock icon to badge, so scheduled update alerts must not pop up
+    /// behind other apps; Sparkle then shows them gently and we bring MacCue forward.
+    var supportsGentleScheduledUpdateReminders: Bool {
+        true
+    }
+
+    func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool,
+        forUpdate update: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        if handleShowingUpdate, !state.userInitiated {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 

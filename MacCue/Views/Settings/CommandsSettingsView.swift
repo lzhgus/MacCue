@@ -17,8 +17,7 @@ struct CommandsSettingsView: View {
         .sheet(item: $editorDraft) { draft in
             CommandEditorSheet(
                 draft: draft,
-                canScopeToCurrentApp: viewModel.currentApplication != nil,
-                currentAppName: viewModel.currentApplication?.name,
+                currentBundleID: viewModel.currentApplication?.bundleID,
                 onSave: save,
                 onCancel: { editorDraft = nil }
             )
@@ -180,29 +179,8 @@ struct CommandsSettingsView: View {
     }
 
     private func save(_ draft: CommandEditorDraft) {
-        let aliases = SettingsFormatting.aliases(from: draft.aliases)
-        let payload = draft.payload.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let id = draft.id {
-            viewModel.updateCustomCommand(
-                id: id,
-                title: title,
-                kind: draft.kind,
-                payload: payload,
-                aliases: aliases,
-                usesCurrentApplication: draft.usesCurrentApplication,
-                isEnabled: draft.isEnabled
-            )
-        } else {
-            viewModel.saveCustomCommand(
-                title: title,
-                kind: draft.kind,
-                payload: payload,
-                aliases: aliases,
-                usesCurrentApplication: draft.usesCurrentApplication,
-                isEnabled: draft.isEnabled
-            )
+        if viewModel.saveCustomCommand(from: draft) {
+            editorDraft = nil
         }
-        editorDraft = nil
     }
 }

@@ -6,13 +6,15 @@ final class SettingsWindowController {
 
     private var window: NSWindow?
     private var hostingView: NSHostingView<SettingsView>?
+    /// Remembered so a window created later starts in the right appearance.
+    private(set) var appearanceMode: PaletteAppearanceMode = .system
 
     private init() {}
 
     func showWindow(viewModel: SettingsViewModel = SettingsViewModel()) {
         if let window {
             hostingView?.rootView = SettingsView(viewModel: viewModel)
-            window.makeKeyAndOrderFront(nil)
+            bringToFront(window)
             return
         }
 
@@ -26,6 +28,7 @@ final class SettingsWindowController {
             defer: false
         )
         window.title = "MacCue"
+        window.appearance = MacCueTheme.nsAppearance(for: appearanceMode)
         window.toolbarStyle = .unified
         window.contentMinSize = NSSize(width: 680, height: 480)
         window.isReleasedWhenClosed = false
@@ -34,12 +37,20 @@ final class SettingsWindowController {
         if window.frame.origin == .zero {
             window.center()
         }
-        window.makeKeyAndOrderFront(nil)
+        bringToFront(window)
         self.window = window
         self.hostingView = hostingView
     }
 
+    /// An agent app opened from the background (status menu, URL, palette) may be denied
+    /// activation, so also order the window front explicitly instead of leaving it behind.
+    private func bringToFront(_ window: NSWindow) {
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+
     func applyAppearance(_ mode: PaletteAppearanceMode) {
+        appearanceMode = mode
         window?.appearance = MacCueTheme.nsAppearance(for: mode)
     }
 }

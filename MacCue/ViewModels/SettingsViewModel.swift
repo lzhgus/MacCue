@@ -52,6 +52,67 @@ enum SettingsTab: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// Editable copy of a custom command for the editor sheet.
+struct CommandEditorDraft: Identifiable, Equatable {
+    /// `nil` for a new command.
+    var id: String?
+    var title = ""
+    var kind: CustomCommandKind = .shellScript
+    var payload = ""
+    var aliases = ""
+    var usesCurrentApplication = false
+    var isEnabled = true
+    /// The app an existing command is limited to. Kept as-is on save, so editing never depends
+    /// on (or silently switches to) whichever app happens to be frontmost.
+    var existingAppScope: String?
+
+    init() {}
+
+    init(command: CustomCommand) {
+        id = command.id
+        title = command.title
+        kind = command.kind
+        payload = command.payload
+        aliases = command.aliases.joined(separator: ", ")
+        usesCurrentApplication = command.appScope != nil
+        isEnabled = command.isEnabled
+        existingAppScope = command.appScope
+    }
+
+    var isValid: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The app "Only in…" refers to: the command's own app, else the current app.
+    func scopeBundleID(currentBundleID: String?) -> String? {
+        existingAppScope ?? currentBundleID
+    }
+
+    func canSave(currentBundleID: String?) -> Bool {
+        !usesCurrentApplication || scopeBundleID(currentBundleID: currentBundleID) != nil
+    }
+
+    /// `nil` when the draft is invalid or asks for an app scope it cannot resolve.
+    func makeCommand(currentBundleID: String?) -> CustomCommand? {
+        guard isValid, canSave(currentBundleID: currentBundleID) else {
+            return nil
+        }
+        return CustomCommand(
+            id: id ?? UUID().uuidString,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: kind,
+            payload: payload.trimmingCharacters(in: .whitespacesAndNewlines),
+            appScope: usesCurrentApplication ? scopeBundleID(currentBundleID: currentBundleID) : nil,
+            aliases: aliases
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty },
+            isEnabled: isEnabled
+        )
+    }
+}
+
 /// Result of a backup import or export, shown inline in Settings.
 struct SettingsBackupResult: Equatable {
     let isError: Bool
@@ -496,6 +557,16 @@ final class SettingsViewModel: ObservableObject {
                 isEnabled: isEnabled
             )
         )
+        return true
+    }
+
+    /// Saves the editor sheet. Returns `false` (and saves nothing) when the draft cannot be saved.
+    @discardableResult
+    func saveCustomCommand(from draft: CommandEditorDraft) -> Bool {
+        guard let command = draft.makeCommand(currentBundleID: currentApplication?.bundleID) else {
+            return false
+        }
+        saveCustomCommand(command)
         return true
     }
 
