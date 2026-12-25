@@ -42,7 +42,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUFeedURL</key>
-	<string>https://lzhgus.github.io/MacCue/appcast.xml</string>
+	<string>https://dl.lzhgus.com/appcast/maccue.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>c3xaKUJIOJ3qF9+51iLr1/CxskdbxDaHDjeU5Wqx9aE=</string>
 	<key>SUEnableAutomaticChecks</key>
