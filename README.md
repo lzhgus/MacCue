@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/lzhgus/MacCue/releases/latest">Download</a> ·
   <a href="https://github.com/lzhgus/MacCue/releases">Releases</a> ·
+  <a href="https://www.awesomemacapp.com/app/maccue">Website</a> ·
   <a href="#features">Features</a> ·
   <a href="#keyboard">Keyboard</a>
 </p>
