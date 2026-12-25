@@ -4,7 +4,7 @@
 <h1 align="center">MacCue</h1>
 <p align="center"><strong>Every Mac app deserves a command palette.</strong></p>
 <p align="center">
-  <a href="https://github.com/lzhgus/MacCue/releases/latest">Download</a> ·
+  <a href="https://dl.lzhgus.com/maccue/latest?src=readme">Download</a> ·
   <a href="https://github.com/lzhgus/MacCue/releases">Releases</a> ·
   <a href="#features">Features</a> ·
   <a href="#keyboard">Keyboard</a>
@@ -25,7 +25,7 @@ MacCue 2.0 brings the same workflow to Mac apps that expose their menus through 
 
 Download the latest signed and notarized build from GitHub Releases:
 
-→ **[MacCue on GitHub Releases](https://github.com/lzhgus/MacCue/releases/latest)**
+→ **[MacCue on GitHub Releases](https://dl.lzhgus.com/maccue/latest?src=readme)**
 
 Download the `.dmg`, drag MacCue to your Applications folder, and launch it. A
 palette icon appears in your menu bar; press the global hotkey in any app to
